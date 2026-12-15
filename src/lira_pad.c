@@ -37,6 +37,7 @@
 #include "lira_chord.h"
 #include "looper.h"
 #include "t2m_bb.h"
+#include "euc.h"
 #include "screenrec.h"
 
 #pragma GCC optimize("O2", "no-tree-loop-distribute-patterns")
@@ -2758,6 +2759,11 @@ static void lira_save_(void)
     p->ml.sroot = 0;
     p->ml.scm = (uint8_t)put_file(p, "bbmod.bin", "0:/bbmod.bin", b, sizeof *b + sizeof *tl + sizeof *et);
     gen_save(p);                                           /* (written whatever became of bbmod.bin: one failure does not hide the other) */
+    {
+        unsigned n = euc_pack(p->blob, sizeof p->blob);    /* EUCLID's four tracks (src/euc.c), next to bbmod.bin (the buffer is free again: bbmod.bin and bbgen.bin are out) */
+        if (n)
+            put_file(p, "bbeuc.bin", "0:/bbeuc.bin", p->blob, n);
+    }
     p->ml.sok = p->ml.scm == 0 && p->ml.scg == 0;
 }
 
@@ -2777,6 +2783,9 @@ static void lira_load_(void)
     struct blob *b = (struct blob *)p->blob;
     gen_load(p);                                             /* (the general file, if it has not come yet) */
     unsigned br = 0;
+    if (euc_mem() && get_file(p, "bbeuc.bin", "0:/bbeuc.bin", p->blob, sizeof p->blob, &br) == 0)
+        euc_unpack(p->blob, br);                             /* EUCLID's tracks first: the buffer is the synth's next */
+    br = 0;
     int rc = get_file(p, "bbmod.bin", "0:/bbmod.bin", b, sizeof *b + sizeof(struct blob_tail) + sizeof(struct env_tail), &br);
     const struct blob_tail *tl = (const struct blob_tail *)(p->blob + sizeof *b);
     const struct env_tail *et = (const struct env_tail *)(p->blob + sizeof *b + sizeof *tl);

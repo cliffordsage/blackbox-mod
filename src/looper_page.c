@@ -45,6 +45,7 @@
 #include "versions.h"                                  /* VER_DRONE: the machine versions of docs/versions.json (build.sh) */
 #include "samplr.h"
 #include "t2m_bb.h"
+#include "euc.h"
 #include "lira_ui.h"
 
 #define FN(addr) ((addr) | 1u)
@@ -141,7 +142,8 @@ static const uint8_t knob_slot[4] = {2, 0, 1, 3};                 /* knob -> til
 
 enum { P_NONE, P_REC, P_MUTE, P_FADER, P_DIAL, P_SLIDER };
 enum { Z_NONE, Z_REC, Z_FADER, Z_PAN, Z_REV, Z_MUTE, Z_TAB, Z_FX, Z_HALF, Z_OPTC, Z_SLIDER, Z_CLEAR, Z_UNDO, Z_SEL, Z_DBG };
-enum { M_MAIN, M_FX, M_SETUP, M_MORE, M_SMPLR, M_TRIG, M_LIRA, M_MCL, MODES };   /* M_TRIG: Trigger2MIDI (src/t2m_page.c), tab 6; M_LIRA: the LIRA-8 page (lira_ui.inc), tab 7; M_MCL: the MCL screen (mcl_page_* in src/cpu.c), tab 8 */
+enum { M_MAIN, M_FX, M_SETUP, M_MORE, M_SMPLR, M_TRIG, M_LIRA, M_MCL, M_EUC, MODES };   /* M_EUC: EUCLID (src/euc_page.c), tab 9 */
+   /* M_TRIG: Trigger2MIDI (src/t2m_page.c), tab 6; M_LIRA: the LIRA-8 page (lira_ui.inc), tab 7; M_MCL: the MCL screen (mcl_page_* in src/cpu.c), tab 8 */
 void mcl_page_draw(int w, int foot_y);
 void mcl_page_foot(int w, int foot_y);
 void mcl_page_down(int id, int x, int d, int w, int foot_y);
@@ -409,9 +411,9 @@ int looper_page_hit(int x, int d, int *track, float *val)
         }
         if (P->mode == M_LIRA || P->mode == M_MCL)
             return Z_NONE;                                        /* (MCL: no tabs, no sheets: its footer is the clock, mcl_page_down) */
-        if (P->mode == M_SMPLR || P->mode == M_TRIG) {            /* the sheets (track >= 10 tells Z_TAB apart) */
+        if (P->mode == M_SMPLR || P->mode == M_TRIG || P->mode == M_EUC) {   /* the sheets (track >= 10 tells Z_TAB apart) */
             int sh = (x - 3) / 60;
-            if (x >= 3 && sh < (P->mode == M_TRIG ? 3 : SM_SHEETS) && (x - 3) % 60 < 58) {
+            if (x >= 3 && sh < (P->mode == M_TRIG ? 3 : P->mode == M_EUC ? EUC_SHEETS : SM_SHEETS) && (x - 3) % 60 < 58) {
                 *track = 10 + sh;
                 return Z_TAB;
             }
@@ -1036,9 +1038,9 @@ static void tab_select(int i)
         samplr_leave();
     if (i == 5 && P->mode != M_SMPLR)
         samplr_enter();
-    P->mode = (uint8_t)(i == 0 ? M_MAIN : i <= 2 ? M_FX : i == 3 ? M_SETUP : i == 4 ? M_MORE : i == 6 ? M_TRIG : i == 7 ? M_LIRA : i == 8 ? M_MCL : M_SMPLR);
+    P->mode = (uint8_t)(i == 0 ? M_MAIN : i <= 2 ? M_FX : i == 3 ? M_SETUP : i == 4 ? M_MORE : i == 6 ? M_TRIG : i == 7 ? M_LIRA : i == 8 ? M_MCL : i == 9 ? M_EUC : M_SMPLR);
     LAST_TAB = (uint8_t)(i == 4 ? 3 : i);                         /* SONG from another screen comes back here */
-    if (P->mode != M_TRIG && P->mode != M_MCL) {                  /* (the TRIG and MCL pages are nobody's: the leader stays) */
+    if (P->mode != M_TRIG && P->mode != M_MCL && P->mode != M_EUC) {   /* (the TRIG, MCL and EUCLID pages are nobody's: the leader stays) */
         uint8_t l = (uint8_t)(P->mode == M_LIRA ? 2 : P->mode == M_SMPLR ? 1 : 0);
         if (l != P->lead) {
             P->lead = l;
@@ -1264,6 +1266,15 @@ static void draw_footer(const struct lay *L)
             int on = t2m_page_sheet_now() == i;
             frame(3 + 60 * i, L->foot_y + 2, 58, FOOT - 3, on ? C_CYAN : C_RAIL, 1);
             text_c(3 + 60 * i, L->foot_y + 4, 58, sh_name[i], on ? C_CYAN : C_GREY, 1);
+        }
+        x0 = P->w;
+    }
+    if (P->mode == M_EUC) {                                       /* EUCLID: the knob sheets in the footer */
+        static const char *const eh[EUC_SHEETS] = {"PATTERN", "SOUND", "FEEL", "STEP", "OUT"};
+        for (int i = 0; i < EUC_SHEETS; i++) {
+            int on = euc_page_sheet_now() == i;
+            frame(3 + 60 * i, L->foot_y + 2, 58, FOOT - 3, on ? C_CYAN : C_RAIL, 1);
+            text_c(3 + 60 * i, L->foot_y + 4, 58, eh[i], on ? C_CYAN : C_GREY, 1);
         }
         x0 = P->w;
     }
@@ -1848,7 +1859,7 @@ static uint32_t signature(void)
     h = (h ^ (uint32_t)(P->panic_t && (uint16_t)(looper_ticks() - P->panic_t) < PANIC_WAIT)) * 16777619u;               /* (SAMPLR's PANIC asking SURE?, and back after 2 s) */
     h = (h ^ (uint32_t)looper_overload_level()) * 16777619u;
     h = (h ^ (uint32_t)(P->in_peak >> 9)) * 16777619u;                                  /* (the input level line: redrawn as it moves, 128 steps of the linear peak) */
-    return h ^ looper_len() ^ (P->mode == M_SMPLR ? samplr_sig() : P->mode == M_TRIG ? t2m_page_sig() : 0u) ^ (P->mode == M_LIRA ? lira_ui_sig() : P->mode == M_MCL ? mcl_page_sig() : 0u);
+    return h ^ looper_len() ^ (P->mode == M_SMPLR ? samplr_sig() : P->mode == M_TRIG ? t2m_page_sig() : 0u) ^ (P->mode == M_LIRA ? lira_ui_sig() : P->mode == M_MCL ? mcl_page_sig() : P->mode == M_EUC ? euc_page_sig() : 0u);
 }
 
 /* From looper_in, every audio block: the input's peak (the page's thin line): it rises at once and falls by 1/12 a block (~150 ms for 20 dB at 5.3 ms a block), no hold. */
@@ -2005,6 +2016,8 @@ static void paint_(uint8_t *view)
         draw_lira();
     else if (P->mode == M_MCL)
         mcl_page_draw(P->w, L.foot_y);
+    else if (P->mode == M_EUC)
+        euc_page_draw(P->w, L.foot_y);
     draw_footer(&L);
     P->sig = signature();
     looper_guard_drawing(0);
@@ -2145,28 +2158,36 @@ int looper_page_on(int tab)
 {
     if (!bb_host)
         return 0;
-    return tab <= 4 ? !bb_hide[0] : tab == 5 ? !bb_hide[1] : tab == 6 ? !bb_hide[2] : tab == 7 ? !bb_hide[3] : tab == 8 ? mcl_page_present() : 0;
+    return tab <= 4 ? !bb_hide[0] : tab == 5 ? !bb_hide[1] : tab == 6 ? !bb_hide[2] : tab == 7 ? !bb_hide[3] : tab == 8 ? mcl_page_present() : tab == 9 ? euc_mem() != 0 : 0;
 }
 
 /* The page after `tab` in the round that the image has; -1 = the stock song screen. tab -1 (the stock song screen) gives the first page. */
+static const uint8_t page_order[6] = {0, 5, 6, 7, 9, 8};          /* the round: Looper, SAMPLR, TRIG, DRONE-8, EUCLID, MCL */
+static int order_pos(int tab)
+{
+    int t = tab <= 4 ? 0 : tab;
+    for (int i = 0; i < 6; i++)
+        if (page_order[i] == t)
+            return i;
+    return -1;
+}
+
 int looper_page_next(int tab)
 {
-    static const uint8_t order[5] = {0, 5, 6, 7, 8};
-    int from = tab < 0 ? -1 : tab <= 4 ? 0 : tab;
-    for (int i = 0; i < 5; i++)
-        if (order[i] > from && looper_page_on(order[i]))
-            return order[i];
+    int from = tab < 0 ? -1 : order_pos(tab);
+    for (int i = from + 1; i < 6; i++)
+        if (looper_page_on(page_order[i]))
+            return page_order[i];
     return -1;
 }
 
 /* The page before `tab`; -1 = the stock song screen (before the first page). tab -1 gives the last page (BACK on the stock song screen). */
 int looper_page_prev(int tab)
 {
-    static const uint8_t order[5] = {0, 5, 6, 7, 8};
-    int from = tab < 0 ? 99 : tab <= 4 ? 0 : tab;
-    for (int i = 4; i >= 0; i--)
-        if (order[i] < from && looper_page_on(order[i]))
-            return order[i];
+    int from = tab < 0 ? 6 : order_pos(tab);
+    for (int i = from - 1; i >= 0; i--)
+        if (looper_page_on(page_order[i]))
+            return page_order[i];
     return -1;
 }
 
@@ -2196,12 +2217,12 @@ static int back_page(void *app, int from)
 int looper_page_last(void)
 {
     int t = LAST_TAB;
-    return t <= 8 && t != 4 ? t : 0;
+    return t <= 9 && t != 4 ? t : 0;
 }
 
 int looper_page_tab(void)
 {
-    return P->mode == M_MCL ? 8 : P->mode == M_LIRA ? 7 : P->mode == M_TRIG ? 6 : P->mode == M_SMPLR ? 5 : P->mode;
+    return P->mode == M_EUC ? 9 : P->mode == M_MCL ? 8 : P->mode == M_LIRA ? 7 : P->mode == M_TRIG ? 6 : P->mode == M_SMPLR ? 5 : P->mode;
 }
 
 /* Switch the tab of the page that is up. */
@@ -2357,6 +2378,15 @@ void looper_page_down(uint8_t *view, const int *pt, int id)
             return;
         }
     }
+    if (P->mode == M_EUC) {
+        struct lay L;
+        layout(0, &L);
+        if (d < L.foot_y) {
+            euc_page_touch(x, d, P->w, L.foot_y);
+            dirty_now(view);
+            return;
+        }
+    }
     if (P->mode == M_MCL) {
         struct lay L;
         layout(0, &L);
@@ -2377,6 +2407,10 @@ void looper_page_down(uint8_t *view, const int *pt, int id)
         info_touch();
     if (zone == Z_TAB && t >= 10 && P->mode == M_TRIG) {          /* a sheet of the TRIG page */
         t2m_page_sheet(t - 10);
+        P->entered = 0;
+        P->sig = 0;
+    } else if (zone == Z_TAB && t >= 10 && P->mode == M_EUC) {    /* a sheet of the EUCLID page */
+        euc_page_sheet(t - 10);
         P->entered = 0;
         P->sig = 0;
     } else if (zone == Z_TAB && t >= 10) {                        /* a sheet of the SAMPLR page */
@@ -2565,7 +2599,7 @@ void looper_view_msg(uint8_t *view, const uint16_t *msg)
             if (P->mode == M_SMPLR && SM_SHEET != SMS_FX) {
                 static const uint8_t sm_knob[4] = {1, 2, 3, 0};   /* SAMPLR's knobs 0..3 (0 = the sample's volume): volume on the bottom-right encoder, bottom-left the arp division (the slicer's count, grain's division), top-left attack, top-right release */
                 knob = sm_knob[knob];
-            } else if (P->mode == M_MAIN || P->mode == M_SMPLR || P->mode == M_TRIG)
+            } else if (P->mode == M_MAIN || P->mode == M_SMPLR || P->mode == M_TRIG || P->mode == M_EUC)
                 knob = knob_slot[knob];                           /* a row of four, as on DRONE-8: top-left, top-right, bottom-left, bottom-right */
             struct looper_info k;
             looper_track(knob, &k);
@@ -2591,11 +2625,13 @@ void looper_view_msg(uint8_t *view, const uint16_t *msg)
                     samplr_knob(knob, counts);
             } else if (P->mode == M_TRIG)
                 t2m_page_knob(knob, counts);
+            else if (P->mode == M_EUC)
+                euc_page_knob(knob, counts);
             else if (P->mode == M_MCL)
                 mcl_page_knob(knob, counts);
             else if (P->mode == M_MAIN)
                 P->sel = (uint8_t)knob;                                   /* altering a track's setting selects it */
-            if (P->mode == M_SMPLR || P->mode == M_TRIG || P->mode == M_MCL) {
+            if (P->mode == M_SMPLR || P->mode == M_TRIG || P->mode == M_MCL || P->mode == M_EUC) {
             } else if (P->mode == M_SETUP || P->mode == M_MORE) {
                 if (P->mode == M_SETUP && (knob == 0 || knob == 3)) {      /* knob 1 (bottom left): LOOP GAIN, knob 4 (bottom right): MONITOR */
                     int o = knob == 0 ? LOOPER_O_GAIN : LOOPER_O_MON;
@@ -2739,7 +2775,7 @@ static void app_msg(void *app, const uint16_t *msg)
             for (int slot = 1; slot < BTNS; slot++) {
                 if (!P->bset[slot] || idx != P->bidx[slot])
                     continue;
-                if ((P->mode == M_MCL || P->mode == M_TRIG) && slot != B_BACK)
+                if ((P->mode == M_MCL || P->mode == M_TRIG || P->mode == M_EUC) && slot != B_BACK)
                     break;                                     /* (MCL / TRIG pages: the stock firmware gets these buttons, press AND release, in either of
                                                                   their messages: its transport acts on the pair, so PLAY / STOP lit up but did nothing when one was taken) */
                 if (id != P->bid[slot]) {
@@ -2785,6 +2821,19 @@ static void app_msg(void *app, const uint16_t *msg)
                         P->sig = 0;
                     }
                     return;
+                }
+                if (P->mode == M_EUC) {
+                    if (slot == B_BACK) {                          /* BACK: its first sheet, then the previous page of SONG's round */
+                        if (euc_page_sheet_now() != 0)
+                            euc_page_sheet(0);
+                        else if (back_page(app, 9))
+                            return;
+                        P->info_on = 0;
+                        P->entered = 0;
+                        P->sig = 0;
+                        return;
+                    }
+                    break;                                         /* (the other buttons: the stock firmware gets them) */
                 }
                 if (P->mode == M_TRIG) {
                     if (slot == B_BACK) {                          /* BACK: its first sheet, then the previous page of SONG's round (SAMPLR) */
