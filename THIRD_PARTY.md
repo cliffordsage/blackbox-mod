@@ -12,6 +12,7 @@ All of it is MIT-licensed except LIRA-8, which is under its author's BSD-style l
 | `reverb.h`, `fx_engine.h` | © Émilie Gillet (Mutable Instruments) | MIT | `src/munchi/tempo/`, notices in the files |
 | DaisySP `dsp.h` | © Electrosmith, Corp. | MIT | `src/munchi/daisysp/` |
 | LIRA-8 ([MikeMorenoDSP/LIRA-8](https://github.com/MikeMorenoDSP/LIRA-8), emulation of the SOMA Lab Lyra-8) | © Miguel Moreno | "Standard Improved BSD" (3 clauses) | signal flow ported to C in `src/lira.c`; license in `src/lira/LICENSE` |
+| OpenSynth1 ([letsdig/OpenSynth1](https://github.com/letsdig/OpenSynth1)): the voice (oscillators, FM, sync, ring, sub, mod envelope, the five filters, envelopes, LFOs), ported to plain C with control-rate modulation | © 2026 letsdig / OpenSynth1 Contributors | MIT | `src/os1v.c`, `src/os1v.h`; license in `src/os1/LICENSE` |
 | State-variable filter, after stmlib `dsp/filter.h` (`Svf`) | © 2014 Émilie Gillet | MIT | reimplemented in `src/filter.c` |
 | Classic 5x7 font of Adafruit_GFX (`glcdfont`) | © 2012 Adafruit Industries | BSD | `src/mcl_bb/glcdfont.h`, license in `src/mcl_bb/ADAFRUIT_GFX_LICENSE.txt` |
 | MCL (MegaCommand): the core, compiled into the MCL blob that the patcher can add (built from the fork vctrvctr/MCL, branch `claude/md-machine-names-chromatic-b2oaz9`: MCL 5.10+, the Blackbox fixes included), and its desktop platform files (oled, GUI / LED hardware, MidiUart, global objects, SdFat.h, Arduino.h, ...), vendored and adapted for the Blackbox port | © Justin Mammarella, Yatao Li, Manuel Odendahl (fork by vctrvctr) | BSD 3-clause | `src/mcl_bb/platform/common/` (license in `LICENSE-MCL` there); the patcher page shows the notice when MCL is picked |
@@ -25,5 +26,5 @@ supplied by you.
 ## Trademarks
 
 "1010music" and "Blackbox" are trademarks of 1010music LLC. CHOMPI is a trademark of CHOMPI Club. Lyra-8 and SOMA are trademarks of SOMA Laboratory; LIRA-8 and this port are not affiliated with them. SP-1200, SP-12,
-S950, MPC60 and Elektron are trademarks of their owners, named here only to describe what a mode is modelled on.
+Synth1 is the work of Daichi Laboratory; OpenSynth1 is an independent tribute to it, and so is this port. S950, MPC60 and Elektron are trademarks of their owners, named here only to describe what a mode is modelled on.
 This project is independent and is not affiliated with, endorsed by, or supported by any of them.

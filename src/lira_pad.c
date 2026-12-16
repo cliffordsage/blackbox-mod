@@ -39,6 +39,7 @@
 #include "t2m_bb.h"
 #include "euc.h"
 #include "screenrec.h"
+#include "os1v.h"
 
 #pragma GCC optimize("O2", "no-tree-loop-distribute-patterns")
 
@@ -76,6 +77,8 @@ void bkp_enable(void);                                 /* od.c */
 unsigned pad_param(const uint8_t *pad, unsigned param); /* filter.c: app setting of an engine pad */
 const uint8_t *pad_store(const uint8_t *pad);          /* filter.c: the app's settings store of an engine pad */
 float park_rate(const uint8_t *pad);                   /* filter.c: rate of the voice just read for this pad */
+int park_pos(const uint8_t *pad);                      /* filter.c: its source position (-1: another pad's) */
+extern const unsigned interp_os1;                       /* filter.c: the "OpenSynth" entry of the Fidelity list */
 
 #define FS          48000.0f
 #define LIRA_MAX    2
@@ -156,6 +159,65 @@ _Static_assert(P0 + NCTL - 1 <= 0x1f3, "parameter ids must stay below the table'
 static const int16_t page_a[] = {1004, 16, 17, 18, 19, 22, 23, 21};
 static const int16_t page_b[] = {1000 + P_LOOP, 0, 1, 2, 3, 4, 5, 6};
 static const int16_t page_c[] = {24, 9, 8, 10, 11, 12, 14, 15};
+
+/* ---- OpenSynth on a pad (the OpenSynth1 voice engine, os1v.c). A Sample pad with Fidelity "OpenSynth": every voice of the
+   pad is one synth voice, at the voice's pitch (the reader's rate: rate 1 = C4, so the Keys screen, the sequencer and MIDI
+   play it in tune from a 48 kHz sample), and its audio replaces the sample's before the pad's Level, ADSR, filter, pan and
+   FX sends. The pad's own envelope is the amp envelope (the synth's is held open). Up to OS1_MAXV voices a pad and
+   OS1_PADS pads; more voices stay silent.
+   Its 24 controls share ids 0x1db.. with the hidden LIRA pad mode (the table has no free slots below 500; ELIRA-8's pad
+   mode is not offered, its page is the synth), so the labels registered at boot are OpenSynth's, the values live in the
+   pool's side[] rows like LIRA's did and are saved with the project by lirasave (bbmod.bin). */
+#define OS1_PADS 2
+enum { O_PCT, O_LIST, O_SEMI, O_PENV };
+struct octl {
+    uint8_t kind, param;         /* how the stored value maps, and to which synth parameter (os1v.h P_*) */
+    int16_t def;                 /* stored value: 0..1000 (O_PCT, O_PENV), a list index */
+    const char *label, *xml;
+    const char *const *names;
+    uint8_t names_n;
+};
+static const char *const o_osc1[4] = {"Sine", "Saw", "Pulse", "Triangle"};
+static const char *const o_osc2[5] = {"Off", "Saw", "Pulse", "Triangle", "Noise"};
+static const char *const o_flt[5] = {"LP 12", "LP 24", "HP 12", "BP 12", "Ladder"};
+static const char *const o_off_on[2] = {"Off", "On"};
+static const char *const o_ldst[7] = {"Osc 2", "Pitch", "Filter", "Amp", "PW", "FM", "Off"};
+static const char *const o_lwav[6] = {"Saw", "Triangle", "Square", "Random", "Smooth", "Sine"};
+static const char *const o_semi[49] = {
+    "-24", "-23", "-22", "-21", "-20", "-19", "-18", "-17", "-16", "-15", "-14", "-13", "-12", "-11", "-10", "-9", "-8",
+    "-7", "-6", "-5", "-4", "-3", "-2", "-1", "0", "+1", "+2", "+3", "+4", "+5", "+6", "+7", "+8", "+9", "+10", "+11",
+    "+12", "+13", "+14", "+15", "+16", "+17", "+18", "+19", "+20", "+21", "+22", "+23", "+24"};
+static const struct octl octls[] = {
+    /* page 2: OSC */
+    {O_LIST, P_OSC1_SHAPE, 1, "Osc1 Wave:", "os1osc1", o_osc1, 4},
+    {O_LIST, P_OSC2_SHAPE, 1, "Osc2 Wave:", "os1osc2", o_osc2, 5},
+    {O_SEMI, P_OSC2_PITCH, 24, "Osc2 Pitch:", "os1pitch2", o_semi, 49},
+    {O_PCT, P_OSC2_FINE, PCT(64), "Osc2 Fine:", "os1fine2", 0, 0},
+    {O_PCT, P_OSC_MIX, PCT(64), "Osc Mix:", "os1mix", 0, 0},
+    {O_PCT, P_OSC1_FM, PCT(0), "FM:", "os1fm", 0, 0},
+    {O_PCT, P_SUB_GAIN, PCT(0), "Sub Osc:", "os1sub", 0, 0},
+    {O_PCT, P_PW, PCT(64), "PW/Color:", "os1pw", 0, 0},
+    /* page 3: FILTER */
+    {O_LIST, P_FLT_TYPE, 1, "Filter:", "os1ftype", o_flt, 5},
+    {O_PCT, P_CUTOFF, PCT(81), "Cutoff:", "os1cutoff", 0, 0},
+    {O_PCT, P_RES, PCT(14), "Resonance:", "os1res", 0, 0},
+    {O_PCT, P_FENV_AMT, PCT(100), "Env Amount:", "os1famt", 0, 0},
+    {O_PCT, P_FLT_TRACK, PCT(64), "Key Track:", "os1track", 0, 0},
+    {O_PCT, P_FENV_A, PCT(0), "F.Attack:", "os1fatt", 0, 0},
+    {O_PCT, P_FENV_D, PCT(64), "F.Decay:", "os1fdec", 0, 0},
+    {O_PCT, P_FENV_S, PCT(32), "F.Sustain:", "os1fsus", 0, 0},
+    /* page 4: MOD */
+    {O_LIST, P_OSC2_SYNC, 0, "Sync:", "os1sync", o_off_on, 2},
+    {O_LIST, P_OSC2_RING, 0, "Ring Mod:", "os1ring", o_off_on, 2},
+    {O_PCT, P_FLT_SAT, PCT(0), "Drive:", "os1drive", 0, 0},
+    {O_PENV, P_MENV_AMT, PCT(64), "Pitch Env:", "os1penv", 0, 0},
+    {O_LIST, P_LFO1_DST, 2, "LFO Dest:", "os1ldst", o_ldst, 7},
+    {O_LIST, P_LFO1_TYPE, 1, "LFO Wave:", "os1lwav", o_lwav, 6},
+    {O_PCT, P_LFO1_SPD, PCT(64), "LFO Speed:", "os1lspd", 0, 0},
+    {O_PCT, P_LFO1_DEPTH, PCT(0), "LFO Depth:", "os1ldep", 0, 0},
+};
+#define NOCTL ((int)(sizeof octls / sizeof octls[0]))
+_Static_assert(NOCTL == 24 && NOCTL <= 25, "OpenSynth's controls take LIRA's first 24 ids");
 
 /* ---- instances, in SDRAM ---- */
 struct slot {
@@ -256,6 +318,16 @@ struct mlearn {                  /* MIDI learn: a control (ui id) follows a cont
     uint16_t target;             /* the control waiting for a controller to be moved (0xffff none) */
     struct { uint8_t cc, ch; uint16_t id; } m[ML_MAX];
 };
+struct os1_slot {               /* one OpenSynth pad: the engine and which pad voice drives which engine voice */
+    const uint8_t *pad;          /* 0 = free */
+    uint32_t t;                  /* cycle count when a voice of it last played */
+    uint32_t prep_t;             /* ... when the block's shared values were last worked out */
+    const void *pv[OS1_MAXV];    /* the pad voice on each engine voice */
+    uint32_t vt[OS1_MAXV];       /* when it was last seen */
+    int32_t vpos[OS1_MAXV];      /* its sample position then */
+    float vrate[OS1_MAXV];       /* its rate then */
+    os1_synth s;
+};
 struct pool {
     uint32_t magic;
     int16_t side[NPADS][NCTL];   /* the 25 controls of every pad position (stored value: 0..1000 or list index) */
@@ -271,6 +343,7 @@ struct pool {
     uint8_t blob[1280];          /* the settings file as written / read */
     struct mlearn ml;            /* MIDI learn (saved in the general file, bbgen.bin) */
     uint8_t gen_loaded;          /* the general file has been read this boot */
+    struct os1_slot os1[OS1_PADS];   /* OpenSynth pads (at the end: the fields above keep their places) */
 };
 #define POOL       (*(struct pool *volatile *)0x38800bf0u)
 #define POOL_CHECK (*(volatile uint32_t *)0x38800bf4u)
@@ -358,6 +431,8 @@ int lira_get_c(const uint8_t *store, unsigned id)
 /* ... and the setter (0x08093ecc): changes an existing entry (nothing when absent). */
 void lira_set_c(uint8_t *store, unsigned id, int value)
 {
+    if (id == 0xf1 && (unsigned)value == interp_os1 && store_value(store, 0xf1, -1) != value)
+        lira_set_c(store, P_LOOP, 1);                     /* Fidelity -> OpenSynth: Loop Mode on, so a voice lasts while it is held */
     if (id - P0 < (unsigned)NCTL) {
         struct pool *p = pool();
         int pi = pad_index(store);
@@ -386,12 +461,12 @@ unsigned lira_free_kb(void)
    the instances' memory. */
 void lira_register(void *table)
 {
-    for (int i = 0; i < NCTL; i++) {
-        const struct ctl *c = &ctls[i];
-        if (c->kind == K_LIST)
-            fw_register_list(table, c->id, c->label, c->names, c->names_n, c->xml);
+    for (int i = 0; i < NOCTL; i++) {                    /* OpenSynth's controls on LIRA's ids (see octls) */
+        const struct octl *c = &octls[i];
+        if (c->kind == O_LIST || c->kind == O_SEMI)
+            fw_register_list(table, P0 + i, c->label, c->names, c->names_n, c->xml);
         else
-            fw_register_num(table, c->id, TYPE_PCT, c->label, 0, 1000, c->xml);
+            fw_register_num(table, P0 + i, TYPE_PCT, c->label, 0, 1000, c->xml);
     }
     /* the firmware's SDRAM allocator: free bytes = top - floor (0x24000088 - 0x2400008c). It aborts when they meet, and sample loading
        and recording take their buffers from what is left, so the synth takes its memory only if 1.5 MB would remain. */
@@ -406,7 +481,9 @@ void lira_register(void *table)
         p->s[i].pad = 0;
     for (int k = 0; k < NPADS; k++)
         for (int i = 0; i < NCTL; i++)
-            p->side[k][i] = ctls[i].def;
+            p->side[k][i] = i < NOCTL ? octls[i].def : ctls[i].def;
+    for (int i = 0; i < OS1_PADS; i++)
+        p->os1[i].pad = 0;
     for (int i = 0; i < 1024; i++)                       /* the allocator's memory is not zeroed: the recorder reads these buffers before the first block fills them */
         p->rec[0][0][i] = p->rec[0][1][i] = p->rec[1][0][i] = p->rec[1][1][i] = p->rec[2][0][i] = p->rec[2][1][i] = p->scr[0][i] = p->scr[1][i] = 0.0f;
     p->ml.on = p->ml.n = p->ml.stuck = p->ml.rwr = p->ml.rrd = 0;
@@ -488,7 +565,7 @@ extern const unsigned interp_lira;                      /* filter.c: the "LIRA" 
 int lira_pages(uint8_t *app, uint8_t *cell, void *list, int page)
 {
     int r = fw_pages(app, cell, list, page);
-    if (page < 0 || page > 2 || !cell)
+    if (page < 0 || page > 3 || !cell)
         return r;
     unsigned id = *(const uint16_t *)(cell + 4);
     if (id == 0x40 || id == 0x41 || id == 0x42 || ((id >> 8) & 0x1f) != 0)
@@ -500,10 +577,24 @@ int lira_pages(uint8_t *app, uint8_t *cell, void *list, int page)
     int t = cell_type(rec);
     if (t != CELL_PAD && t != CELL_PAD2)
         return r;
-    if (fw_setting(rec, P_MODE) != 0 || (unsigned)fw_setting(rec, 0xf1) != interp_lira)
+    unsigned fid = (unsigned)fw_setting(rec, 0xf1);
+    if (fw_setting(rec, P_MODE) != 0 || (fid != interp_lira && fid != interp_os1))
+        return r;
+    int n = 8;
+    if (fid == interp_os1) {                 /* OpenSynth: the Main page stays (Level, Pitch, Pan, the pad's ADSR = the amp envelope);
+                                                pages 2, 3, 4 (index 1..3, the Loop, LFO and fourth pages) are OSC, FILTER, MOD */
+        if (page == 0)
+            return r;
+        fw_list_clear(list);
+        for (int i = 0; i < n; i++) {
+            unsigned pid = P0 + (unsigned)(page - 1) * 8u + (unsigned)i;
+            fw_list_add(list, pid, fw_setting(rec, pid));
+        }
+        return r;
+    }
+    if (page > 2)
         return r;
     const int16_t *order = page == 0 ? page_a : page == 1 ? page_b : page_c;
-    int n = 8;
     fw_list_clear(list);
     for (int i = 0; i < n; i++) {
         unsigned pid = order[i] >= 1000 ? (unsigned)order[i] - 1000 : ctls[order[i]].id;
@@ -618,6 +709,12 @@ int lira_is_on(const uint8_t *pad)
 }
 
 static void lira_pad_voice(const void *voice, void *buf, const uint8_t *pad);
+static void os1_pad_voice(const void *voice, void *buf, const uint8_t *pad);
+
+int os1_is_on(const uint8_t *pad)
+{
+    return pad && pad_param(pad, P_MODE) == 0 && pad_param(pad, 0xf1) == interp_os1;
+}
 
 /* Replaces the tail calls of the voice render (b.w @0x080572ba, 0x0805825e): out holds the voice's sample audio,
    about to get Level, ADSR, filter and be mixed into src. For a LIRA pad, LIRA's audio goes in instead. */
@@ -630,6 +727,13 @@ int lira_render(const uint8_t *pad, void *voice, void *out, void *src)
         if (n > 0 && *(const int32_t *)((const uint8_t *)out + 4) < n)
             *(int32_t *)((uint8_t *)out + 4) = n;           /* as the render's own setlen does next */
         lira_pad_voice(voice, out, pad);
+    } else if (os1_is_on(pad)) {
+        int n = fw_buf_frames(src), cap = *(const int32_t *)out;
+        if (n > cap)
+            n = cap;
+        if (n > 0 && *(const int32_t *)((const uint8_t *)out + 4) < n)
+            *(int32_t *)((uint8_t *)out + 4) = n;
+        os1_pad_voice(voice, out, pad);
     }
     return fw_render(pad, voice, out, src);
 }
@@ -738,6 +842,147 @@ static void lira_pad_voice(const void *voice, void *buf, const uint8_t *pad)
     }
     lira_process(&s->l, ch[0], n);
     mute_ramp(&p->pg, ch[0], n);
+    if (ch[1])
+        for (int i = 0; i < n; i++)
+            ch[1][i] = ch[0][i];
+}
+
+/* ---- OpenSynth pad voices ---- */
+#define OS1_STALE   8000000u                           /* ~20 ms unseen: the pad voice has ended, its engine voice is free */
+#define OS1_BLOCK   600000u                            /* a new audio block: more than ~1.5 ms since the pad's last voice */
+#define OS1_IDLE    40000000u                          /* ~0.1 s silent: the engine may go to another pad */
+
+static float os1_absf(float x) { return x < 0.0f ? -x : x; }
+
+/* The pad's settings (side row, stored values) -> the engine's Synth1-unit parameters. */
+static void os1_apply(struct pool *p, struct os1_slot *o)
+{
+    int pi = pad_index(pad_store(o->pad));
+    const int16_t *row = pi >= 0 ? p->side[pi] : 0;
+    float *q = o->s.p;
+    for (int i = 0; i < NOCTL; i++) {
+        const struct octl *c = &octls[i];
+        int v = row ? row[i] : c->def;
+        switch (c->kind) {
+        case O_LIST:
+            q[c->param] = (float)(v < 0 ? 0 : v >= c->names_n ? c->names_n - 1 : v);
+            break;
+        case O_SEMI: {                                 /* -24..+24 semitones: the Osc2 Pitch value (0..127) nearest to it */
+            int semi = (v < 0 ? 0 : v > 48 ? 48 : v) - 24;
+            q[c->param] = (float)(64 + (semi * 64 + (semi >= 0 ? 30 : -30)) / 60);
+            q[P_OSC2_PITCH_ON] = 1.0f;
+            break;
+        }
+        case O_PENV:                                   /* Pitch Env: 50 % is off; either side sweeps Osc 2's pitch down to it */
+            q[c->param] = (float)v * (127.0f / 1000.0f);
+            q[P_MENV_ON] = (v > 495 && v < 505) ? 0.0f : 1.0f;
+            break;
+        default:
+            q[c->param] = (float)v * (127.0f / 1000.0f);
+        }
+    }
+    /* fixed on a pad: the pad's own ADSR is the amp envelope, so the synth's stays open; one LFO; no glide */
+    q[P_AENV_A] = 0.0f; q[P_AENV_D] = 64.0f; q[P_AENV_S] = 127.0f; q[P_AENV_R] = 0.0f;
+    q[P_LFO1_ON] = 1.0f; q[P_LFO2_ON] = 0.0f; q[P_LFO1_SYNC] = 0.0f; q[P_LFO1_KEY] = 0.0f;
+    q[P_MENV_DST] = 0.0f; q[P_MENV_ATT] = 0.0f; q[P_MENV_DEC] = 70.0f;
+    q[P_PORTA] = 0.0f; q[P_PLAYMODE] = 0.0f; q[P_KEYSHIFT] = 0.0f; q[P_FENV_R] = 40.0f;
+    o->s.bpm = looper_bpm() > 1.0f ? looper_bpm() : 120.0f;
+}
+
+static struct os1_slot *os1_claim(struct pool *p, const uint8_t *pad, uint32_t now)
+{
+    struct os1_slot *fr = 0;
+    uint32_t idle = OS1_IDLE;
+    for (int i = 0; i < OS1_PADS; i++) {
+        struct os1_slot *o = &p->os1[i];
+        if (o->pad == pad)
+            return o;
+        if (!o->pad) {
+            if (!fr || fr->pad)
+                fr = o;
+        } else if ((!fr || fr->pad) && now - o->t > idle) {
+            idle = now - o->t;
+            fr = o;
+        }
+    }
+    if (!fr)
+        return 0;
+    os1_init(&fr->s);
+    fr->s.nvoices = OS1_MAXV;
+    for (int k = 0; k < OS1_MAXV; k++) {
+        fr->pv[k] = 0;
+        fr->vt[k] = now - OS1_STALE - 1u;
+    }
+    fr->pad = pad;
+    fr->t = now;
+    fr->prep_t = now - OS1_BLOCK - 1u;
+    return fr;
+}
+
+/* For every voice of an OpenSynth pad: the engine voice that goes with it renders into the voice's buffer. */
+static void os1_pad_voice(const void *voice, void *buf, const uint8_t *pad)
+{
+    struct pool *p = pool();
+    if (!p) {
+        clear(buf);
+        return;
+    }
+    if (!(DWT_CTRL & 1u)) {
+        DEMCR |= 1u << 24;
+        DWT_LAR = 0xc5acce55u;
+        DWT_CTRL |= 1u;
+    }
+    uint32_t now = DWT_CYCCNT;
+    struct os1_slot *o = os1_claim(p, pad, now);
+    float *ch[2] = {0, 0};
+    int n = fw_buf_frames(buf);
+    fw_buf_chans(buf, &ch[0], &ch[1]);
+    if (!o || !ch[0] || n <= 0) {
+        clear(buf);
+        return;
+    }
+    o->t = now;
+    if (now - o->prep_t > OS1_BLOCK) {                 /* the first voice of the pad in this block */
+        os1_apply(p, o);
+        os1_prepare(&o->s);
+        os1_advance(&o->s, n);
+        o->prep_t = now;
+    }
+    float rate = os1_absf(park_rate(pad));
+    int32_t pos = park_pos(pad);
+    int vi = -1, start = 0;
+    for (int k = 0; k < OS1_MAXV; k++)
+        if (o->pv[k] == voice && now - o->vt[k] < OS1_STALE)
+            vi = k;
+    if (vi < 0) {                                      /* a new pad voice: a free engine voice, else the one unseen longest */
+        uint32_t age = 0;
+        for (int k = 0; k < OS1_MAXV; k++)
+            if (now - o->vt[k] >= age) {
+                age = now - o->vt[k];
+                vi = k;
+            }
+        if (age < OS1_STALE) {                         /* all busy: this pad voice stays silent */
+            clear(buf);
+            return;
+        }
+        start = 1;
+    } else if (pos >= 0 && o->vpos[vi] >= 0 && pos + 64 < o->vpos[vi] && pos < 4096) {
+        start = 1;                                     /* the reader went back to the start: the voice was given a new note */
+    }
+    if (!(rate > 0.001f && rate < 64.0f))
+        rate = 1.0f;
+    float hz = 261.62558f * rate;
+    if (start)
+        os1_voice_start(&o->s, vi, hz, 1.0f);
+    else if (os1_absf(rate - o->vrate[vi]) > rate * 0.0001f)
+        os1_voice_pitch(&o->s, vi, hz);
+    o->pv[vi] = voice;
+    o->vt[vi] = now;
+    o->vpos[vi] = pos;
+    o->vrate[vi] = rate;
+    for (int i = 0; i < n; i++)
+        ch[0][i] = 0.0f;
+    os1_voice_run(&o->s, vi, ch[0], n);
     if (ch[1])
         for (int i = 0; i < n; i++)
             ch[1][i] = ch[0][i];

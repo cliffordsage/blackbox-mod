@@ -14,8 +14,8 @@
   },
   "drone": {
    "title": "ELIRA-8",
-   "version": "1.5",
-   "code_hash": "50e659b76a6761e9"
+   "version": "1.6",
+   "code_hash": "7516b5ddb76db133"
   },
   "trig": {
    "title": "Trigger2MIDI",
@@ -24,6 +24,12 @@
   }
  },
  "changes": [
+  {
+   "date": "2026-12-16",
+   "component": "drone",
+   "version": "1.6",
+   "text": "OpenSynth (experimental): Fidelity OpenSynth plays a Sample pad as a 4-voice OpenSynth1 synth"
+  },
   {
    "date": "2026-12-09",
    "component": "patcher",

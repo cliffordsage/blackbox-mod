@@ -14,6 +14,8 @@ An unofficial feature mod for the **original 1010music Blackbox** (not the Black
 - **SMPLER**: slicing / tape sampler page.
 - **Trigger2MIDI**: drum triggers from the audio input to MIDI.
 - **ELIRA-8**: an eight-voice drone synth (after the LIRA-8).
+- **OpenSynth** (experimental, comes with ELIRA-8): a pad's Fidelity "OpenSynth" turns a Sample pad into a 4-voice
+  virtual-analog synth, a port of [OpenSynth1](https://github.com/letsdig/OpenSynth1). See below.
 - **MCL** (experimental): MegaCommand on the Blackbox, a sequencer and controller for the Elektron Machinedrum over the MIDI jack.
 - Add-ons: extra Tools settings, recording the machines onto a pad, a MIDI clock monitor, a restart record, a screen recorder (Tools > Clock > Screen Rec writes what the screen shows to `SCRNnnnn.BBS` on the card; play it back on `docs/screenrec.html`).
 - Settings of the machines are saved with the project (`bbmod.bin`, `bbgen.bin` on the card).
@@ -34,6 +36,21 @@ was forked from (see `THIRD_PARTY.md`).
 
 Known issues: solo can stick after un-soloing (unmute in Mute mode); a note placed very close ahead of the playhead is
 sometimes still silent; chords need the pad out of Mono Poly Mode.
+
+## OpenSynth on a pad (experimental)
+
+1. Load the silent `OS1-48K.wav` (48 kHz, 30 s; any 48 kHz sample works) onto a pad, Sample mode.
+2. Pad page 5: **Fidelity: OpenSynth**. Loop Mode turns on by itself (a voice lasts while it is held).
+3. Play it: tap the pad (C4), the Keys screen, the sequencer, EUCLID, or MIDI notes on the pad's channel. Up to 4 voices
+   a pad, 2 OpenSynth pads at once.
+4. The Main page is the pad's own: Level, Pitch, Pan and its **ADSR is the amp envelope**; FX sends work as on any pad.
+   Pages 2-4 are the synth: **OSC** (Osc1 / Osc2 waves, Osc2 pitch and fine, mix, FM, sub, PW / colour), **FILTER**
+   (LP12 / LP24 / HP12 / BP12 / Ladder, cutoff, resonance, envelope amount, key track, filter A / D / S) and **MOD**
+   (sync, ring mod, drive, pitch envelope, LFO destination / wave / speed / depth). Saved with the project (bbmod.bin).
+
+Left out of the port for CPU: Osc 1 detune, unison, the plug-in's own delay / chorus / EQ (use the Blackbox's FX), the
+arpeggiator. A sample at another rate than 48 kHz plays out of tune (the synth takes its pitch from the sample's
+playback rate). CPU: about 3.5 % of the processor a voice (emulator count); the diode ladder filter costs the most.
 
 ## Install
 

@@ -47,7 +47,8 @@ def check(name, ok, info=""):
 
 
 P0, NCTL = 0x1DB, 25
-INTERP_LIRA = 14
+INTERP_LIRA = 15                                  # (14 is OpenSynth, offered; ELIRA-8 on a pad stays the hidden last entry)
+INTERP_OS1 = 14
 
 # ---- 1. registration at boot: Fidelity gains LIRA, 25 controls registered, memory taken once ----
 regs, allocs = [], []
@@ -59,12 +60,13 @@ e.w32(0x2400008C, 0xC0000000)
 e.uc.mem_write(0x38800BF0, b"\xa5" * 8)          # whatever the last boot left
 e.call("interp_register", 0x24060000, 0xF1, 0, 0, 2, 0)
 fid = [r for r in regs if r[1] == 0xF1]
-check("Fidelity list: 14 entries, DRONE-8 on a Sample pad is no longer offered (the entry stays in the table, index 14)",
-      len(fid) == 1 and fid[0][3] == 14 and INTERP_LIRA == 14 and e.cstr(e.r32(fid[0][2] + 4 * INTERP_LIRA) & 0xFFFFFFFF) == "ELIRA-8",
-      str(fid))
+check("Fidelity list: 15 entries, the last OpenSynth; DRONE-8 on a Sample pad is still not offered (the entry stays in the table, index 15)",
+      len(fid) == 1 and fid[0][3] == 15 and e.cstr(e.r32(fid[0][2] + 4 * INTERP_LIRA) & 0xFFFFFFFF) == "ELIRA-8"
+      and e.cstr(e.r32(fid[0][2] + 4 * INTERP_OS1) & 0xFFFFFFFF) == "OpenSynth", str(fid))
 check("the filter's Slope (0x1cf) is registered with Fidelity", any(r[1] == 0x1CF for r in regs))
 ids = sorted(r[1] for r in regs if r[1] not in (0xF1, 0x1CF))
-check("25 LIRA controls at 0x1db..0x1f3", ids == list(range(P0, P0 + NCTL)), str([hex(i) for i in ids]))
+check("24 controls at 0x1db..0x1f2 (OpenSynth's; the hidden LIRA pad mode shares the ids)", ids == list(range(P0, P0 + 24)),
+      str([hex(i) for i in ids]))
 check("percent controls are 0..1000", all(r[2] == 8 and r[3] == 1000 for r in regs if r[0] == "num"))
 check("one SDRAM allocation, 0.5..2 MB", len(allocs) == 1 and 1 << 19 < allocs[0] < 2 << 20, str(allocs))
 check("pool pointer in backup SRAM, rewritten this boot",
@@ -74,9 +76,10 @@ check("pool pointer in backup SRAM, rewritten this boot",
 APP_PADS = 0x24020088 + 0x1840
 POOL_SIDE = 0xC0000000 + 4                       # side[pad position][control] int16, first in the pool
 got = {i: e.r16(POOL_SIDE + 2 * i) for i in range(NCTL)}     # the first position: LIRA-8's defaults
-check("pool: every pad position starts at LIRA-8's defaults (Tune 2 = 63.5/127, Touch = Fast, Ext In = 0)",
-      got[1] == 500 and got[24] == 1 and got[21] == 0, str(got))
-DEFAULTS = {P0 + i: got[i] for i in range(NCTL)}
+check("pool: every pad position starts at OpenSynth's defaults (Osc2 Wave Saw, Osc2 Pitch 0, Cutoff 81/127, Filter LP 24); the 25th at LIRA-8's Touch = Fast",
+      got[1] == 1 and got[2] == 24 and got[9] == 638 and got[8] == 1 and got[24] == 1, str(got))
+LIRA_DEFAULTS = [500, 500, 500, 500, 500, 500, 500, 500, 520, 457, 0, 0, 0, 8, 331, 504, 745, 447, 426, 532, 349, 0, 677, 543, 1]                               # LIRA-8's defaults (lira_pad.c ctls[]): the LIRA pad tests below set them themselves
+DEFAULTS = {P0 + i: LIRA_DEFAULTS[i] for i in range(NCTL)}
 SLOT0 = 4 + 2 * 20 * NCTL                        # the pool's first instance (its pad pointer)
 
 

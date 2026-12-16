@@ -83,13 +83,15 @@ static const struct machine machines[] = {
 #define FIRST_MACHINE STOCK_INTERP                      /* his order (3.1.n): machines before the plain crunches */
 #define FIRST_CRUNCH  (STOCK_INTERP + MACHINES)
 
-#define INTERPS (STOCK_INTERP + CRUNCHES + MACHINES + 1)
+#define INTERPS (STOCK_INTERP + CRUNCHES + MACHINES + 2)
 const char *const interp_names[INTERPS] = {
     (const char *)0x080cd770u, (const char *)0x080cd778u,       /* Normal, HighQ */
     "SP1200", "SP-12", "S950", "MPC60", "SP Raw",
     "16k", "12k", "10k", "8k", "6k", "4k", "2k",
+    "OpenSynth",                                                /* the pad plays the OpenSynth1 voice engine (os1v.c, lira_pad.c) */
     "ELIRA-8",                                                  /* the pad plays the touch drone synth (lira_pad.c) */
 };
+const unsigned interp_os1 = INTERPS - 2;
 const unsigned interp_lira = INTERPS - 1;
 void lira_register(void *table);
 
@@ -549,6 +551,12 @@ struct read_park {
 float park_rate(const uint8_t *pad)
 {
     return PARK->pad == pad ? PARK->rate : 1.0f;
+}
+
+/* ... and its absolute source position (-1 if the last read was another pad's) */
+int park_pos(const uint8_t *pad)
+{
+    return PARK->pad == pad ? (int)PARK->pos : -1;
 }
 
 typedef void (*kernel_fn)(float rate, const float *src, int n_src, int pos, int *newpos, float *frac, float *dst,
