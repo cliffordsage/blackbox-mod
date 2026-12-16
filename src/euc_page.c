@@ -5,7 +5,8 @@
  *   left       the selected track's cycle as a ring of steps: hits joined into a polygon, the step playing lit, accents
  *              yellow, the note (or chord) in the middle. A tap on the ring picks that step and opens the STEP sheet.
  *   right      the four tracks (tap: select, double tap: mute), then the four values the knobs turn, laid out as the knobs
- *              are (top-left, top-right / bottom-left, bottom-right), and a line saying what the sheet is for.
+ *              are (top-left, top-right / bottom-left, bottom-right; a tap on one: its next value, round to the first after
+ *              the last), and a line saying what the sheet is for.
  *   sheets     PATTERN  STEPS PULSES ROTATE DIVISION
  *              SOUND    NOTE CHORD VELOCITY GATE
  *              FEEL     PROBABILITY ACCENT VEL SWING CHANNEL
@@ -354,6 +355,32 @@ static void draw_ring(const struct euc_mem *m, int w, int foot)
 }
 
 static int panel_x(int w) { return w / 2 + 4; }
+#define CELLS_D (TOP + 2 + EUC_TRACKS * ROW_H + 2)  /* the top of the four value boxes */
+
+/* A tap on a value box: the next value, round to the first after the last (so every value can be set without a knob). */
+static void tap_value(struct euc_mem *m, int v)
+{
+    struct euc_track *t = &m->t[sel_trk(m)];
+    const struct vd *d = &vds[v];
+    uint8_t *b = vbyte(m, d);
+    int s = step_of(m, t);
+    if (d->kind == K_SPECIAL) {
+        if (v == V_STEPS && t->steps >= EUC_MAX)
+            step_value(m, v, 1 - EUC_MAX);
+        else if (v == V_PULSES && t->pulses >= t->steps)
+            t->pulses = 0;
+        else if (v == V_SPROB && t->sprob[s] == 100)
+            t->sprob[s] = EUC_PROB_TRACK;
+        else if (v == V_SACC)
+            step_value(m, v, (t->sacc[s >> 3] >> (s & 7)) & 1 ? -1 : 1);
+        else
+            step_value(m, v, 1);
+    } else if (d->kind != K_WRAP && *b + d->mul > d->hi) {
+        *b = d->lo;
+    } else {
+        step_value(m, v, 1);
+    }
+}
 
 static void draw_tracks(const struct euc_mem *m, int w)
 {
@@ -399,7 +426,7 @@ void euc_page_draw(int w, int foot)
     struct euc_mem *m = euc_mem();
     lp_box(1, 1, w - 2, TOP - 2, C_BG);
     lp_box(1, TOP, w - 2, foot - TOP, C_BG);
-    lp_text(6, 3, "EUCLID v1.1", C_CYAN, 1);
+    lp_text(6, 3, "EUCLID v1.2", C_CYAN, 1);
     if (!m) {
         lp_text(6, TOP + 10, "NO MEMORY FOR EUCLID THIS BOOT", C_REC, 1);
         return;
@@ -407,7 +434,7 @@ void euc_page_draw(int w, int foot)
     lp_text(w - 40, 3, m->running ? "PLAY" : "STOP", m->running ? C_GREEN : C_GREY, 1);
     draw_ring(m, w, foot);
     draw_tracks(m, w);
-    int dc = TOP + 2 + EUC_TRACKS * ROW_H + 2;
+    int dc = CELLS_D;
     draw_cells(m, w, dc);
     lp_text(panel_x(w), dc + 2 * CELL_H + 2, sheet_hint[sheet_of(m)], C_GREY, 1);
     if (m->lost) {
@@ -424,6 +451,13 @@ void euc_page_touch(int x, int d, int w, int foot)
     if (!m)
         return;
     int x0 = panel_x(w);
+    if (x >= x0 && d >= CELLS_D && d < CELLS_D + 2 * CELL_H) {   /* a value box: its next value */
+        int cw = (w - x0 - 4 - 2) / 2, col = x - x0 >= cw + 1 ? 1 : 0, row = (d - CELLS_D) / CELL_H;
+        int v = sheet_vals[sheet_of(m)][row * 2 + col];
+        if (v != V_NONE)
+            tap_value(m, v);
+        return;
+    }
     if (x >= x0) {                                   /* a track row: select it; a second tap soon after: mute it */
         int k = (d - TOP - 2) / ROW_H;
         if (d >= TOP + 2 && k >= 0 && k < EUC_TRACKS) {
