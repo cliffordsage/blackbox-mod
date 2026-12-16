@@ -110,7 +110,7 @@ def run(t0, t1, step=BLK):
     while t <= t1:
         set_now(t)
         sent.clear()
-        e.call("euc_block")
+        e.call("euc_block", 128)
         out += [(t, m) for m in sent + ring_take()]
         t += step
     return out
@@ -261,11 +261,100 @@ check("jump back to beat 2: one note, at beat 2 (no burst of the steps in betwee
 out = run(TPB + 10, TPB + 10 + 0, 1) + [x for _ in range(6) for x in run(TPB + 10, TPB + 10)]
 check("time standing still: notes end (stopped)", any(m[1] == 0x80 for _, m in out), out)
 
+
+# ---- MIDI FX (v1.1): struct euc_fx per track, after the voices' extra notes
+OFF_FREE = (OFF_UI + 20 + 7) // 8 * 8              # double free_pos (8-aligned after the 20-byte ui)
+OFF_SRC = OFF_FREE + 8
+OFF_FX = OFF_SRC + 4 + 4 * 4                       # src + pad, note2[4][4]
+OFF_ARP = (OFF_FX + 4 * 12 + 7) // 8 * 8
+FXF = dict(arp=0, arp_rate=1, arp_oct=2, scale=4, root=5, harm=6, rnd_note=8, rnd_oct=9, rnd_vel=10)
+
+
+def fxset(k, **kw):
+    for f, v in kw.items():
+        e.uc.mem_write(MEM + OFF_FX + k * 12 + FXF[f], bytes([v]))
+
+
+def restart():
+    running[0] = 0
+    run(0, 0)
+    running[0] = 1
+
+
+check("FX: defaults (arp off, 1/16, 1 octave, no scale)", [e.r8(MEM + OFF_FX + 1), e.r8(MEM + OFF_FX + 2), e.r8(MEM + OFF_FX + 4)] == [1, 1, 0],
+      [e.r8(MEM + OFF_FX + i) for i in range(12)])
+tset(0, steps=16, pulses=1, rot=0, div=2, gate=50, note=60, chord=1, out=1, mute=0, prob=100, swing=50, vel=100)
+fxset(0, arp=1, arp_rate=2, arp_oct=1)            # UP, 1/32
+restart()
+ons = [(t, m[2]) for t, m in run(0, 3840 - 1, 1) if m[1] == 0x90]
+check("ARP UP 1/32 on a C major chord: 60 64 67 60 ... every 120 ticks", [n for _, n in ons[:6]] == [60, 64, 67, 60, 64, 67] and [t for t, _ in ons[:3]] == [0, 120, 240], ons[:6])
+fxset(0, arp=2)
+restart()
+ons = [m[2] for t, m in run(0, 600, 1) if m[1] == 0x90]
+check("ARP DOWN: 67 64 60", ons[:3] == [67, 64, 60], ons)
+fxset(0, arp=3, arp_oct=2)
+restart()
+ons = [m[2] for t, m in run(0, 3840 - 1, 1) if m[1] == 0x90]
+check("ARP UP-DOWN over 2 octaves: 60 64 67 72 76 79 76 72 67 64 60", ons[:11] == [60, 64, 67, 72, 76, 79, 76, 72, 67, 64, 60], ons[:11])
+fxset(0, arp=0, arp_oct=1)
+# SCALE: C# quantized into C major, harmony +3rd+5th
+tset(0, chord=0, note=61)
+fxset(0, scale=1, root=0, harm=3)
+restart()
+ons = sorted(m[2] for t, m in run(0, 10) if m[1] == 0x90)
+check("SCALE C major: C#3 goes to C3 (a tie goes down), +3RD+5TH adds E and G", ons == [60, 64, 67], ons)
+tset(0, note=62)
+fxset(0, harm=1)
+restart()
+ons = sorted(m[2] for t, m in run(0, 10) if m[1] == 0x90)
+check("SCALE C major, D +3RD (diatonic): D F", ons == [62, 65], ons)
+fxset(0, scale=7, root=9, harm=0)                 # A minor pentatonic
+tset(0, note=62)
+restart()
+ons = [m[2] for t, m in run(0, 10) if m[1] == 0x90]
+check("SCALE A pent. minor: D stays D", ons == [62], ons)
+tset(0, note=63)
+restart()
+ons = [m[2] for t, m in run(0, 10) if m[1] == 0x90]
+check("SCALE A pent. minor: D# goes to D (a tie goes down)", ons == [62], ons)
+fxset(0, scale=0)
+# RANDOM
+tset(0, note=60, pulses=16)
+fxset(0, rnd_note=3, rnd_vel=20)
+restart()
+ons = [m for t, m in run(0, 16 * 3840 - 1, 20) if m[1] == 0x90]
+check("RANDOM +-3 notes, +-20 velocity: notes within 57..63, velocities within 80..120, and they vary",
+      all(57 <= m[2] <= 63 and 80 <= m[3] <= 120 for m in ons) and len({m[2] for m in ons}) > 3 and len({m[3] for m in ons}) > 5, ons[:8])
+fxset(0, rnd_note=0, rnd_vel=0, rnd_oct=100)
+restart()
+ons = {m[2] for t, m in run(0, 4 * 3840 - 1, 20) if m[1] == 0x90}
+check("RANDOM octave 100 %: every note an octave up or down (48 or 72)", ons <= {48, 72} and len(ons) == 2, ons)
+fxset(0, rnd_oct=0)
+tset(0, pulses=4)
+
+# ---- the transport without a sequence: the stock clock's running flag and tempo (backup SRAM 0x38800674)
+running[0] = 0
+run(0, 0)
+XP = 0x38800674
+e.w32(XP + 4, 1 | 1200 << 8)                        # running, 120.0 BPM
+sent.clear()
+got = []
+for b in range(int(48000 * 2.0 / 128)):            # two seconds of blocks = 4 beats at 120 BPM
+    sent.clear()
+    e.call("euc_block", 128)
+    got += [(b, m) for m in sent + ring_take()]
+ons = [b for b, m in got if m[1] == 0x90]
+check("no sequence, transport running at 120 BPM: 4 hits in 2 s, one a beat (every 187.5 blocks)",
+      len(ons) == 4 and ons[0] == 0 and all(abs((ons[i] - ons[0]) - i * 187.5) <= 1 for i in range(4)), ons)
+e.w32(XP + 4, 0)
+sent.clear()
+e.call("euc_block", 128)
+
 # ---- the save file
 buf = 0x30180000
 e.call("euc_pack", buf, 1280)
 n = e.uc.reg_read(A.UC_ARM_REG_R0)
-check("save: 4 tracks + header + crc", n == 8 + 4 * TR + 4, n)
+check("save: 4 tracks + their FX + header + crc (version 2)", n == 8 + 4 * TR + 4 * 12 + 4, n)
 tset(0, steps=5)
 e.call("euc_unpack", buf, n)
 check("load: the tracks come back", tget(0, "steps") == 16)
@@ -279,22 +368,22 @@ tset(0, steps=16)
 
 # ---- the page
 UI = MEM + OFF_UI
-for sh in range(5):
+for sh in range(5):  # (the five plain sheets; FX below)
     e.call("euc_page_sheet", sh)
     drawn[0] = 0
     e.call("euc_page_draw", 314, 208, count=20_000_000)
     check(f"page: sheet {sh} draws", drawn[0] > 20 and e.r8(UI + 1) == sh, drawn[0])
 e.call("euc_page_sheet", 0)
-e.call("euc_page_knob", 0, 20 * 3)
+e.call("euc_page_knob", 0, 80 * 3)
 check("knob 1 on PATTERN: STEPS +3", tget(0, "steps") == 19, tget(0, "steps"))
-e.call("euc_page_knob", 0, -20 * 100)
+e.call("euc_page_knob", 0, -80 * 100)
 check("STEPS stops at 1 and pulls PULSES down", tget(0, "steps") == 1 and tget(0, "pulses") == 1)
-e.call("euc_page_knob", 0, 20 * 200)
+e.call("euc_page_knob", 0, 80 * 200)
 check("STEPS stops at 64", tget(0, "steps") == 64)
-e.call("euc_page_knob", 2, 20 * 70)
+e.call("euc_page_knob", 2, 80 * 70)
 check("ROTATE wraps round (70 on 64 steps = 6)", tget(0, "rot") == 6, tget(0, "rot"))
-e.call("euc_page_knob", 1, 10)
-e.call("euc_page_knob", 1, 10)
+e.call("euc_page_knob", 1, 40)
+e.call("euc_page_knob", 1, 40)
 check("two half steps of counts make one (PULSES +1)", tget(0, "pulses") == 2, tget(0, "pulses"))
 tset(0, steps=16, pulses=4, rot=0)
 # touches: track row 3, double tap mutes it
@@ -313,15 +402,15 @@ e.call("euc_page_touch", cx, cy - r, 314, 208)
 check("tap on the ring's top: step 1 picked, STEP sheet", e.r8(UI + 2) == 0 and e.r8(UI + 1) == 3, (e.r8(UI + 2), e.r8(UI + 1)))
 e.call("euc_page_touch", cx + r, cy, 314, 208)
 check("tap on the ring's right: step 5 of 16", e.r8(UI + 2) == 4, e.r8(UI + 2))
-e.call("euc_page_knob", 2, 20)
+e.call("euc_page_knob", 2, 80)
 check("STEP sheet, knob 3: accent on that step", e.r8(MEM + OFF_T + 16 + 64) == 0x10)
-e.call("euc_page_knob", 1, -20)
+e.call("euc_page_knob", 1, -80)
 check("STEP sheet, knob 2 down from TRACK stays TRACK", e.r8(MEM + OFF_T + 16 + 4) == 0xFF)
-e.call("euc_page_knob", 1, 20 * 3)
+e.call("euc_page_knob", 1, 80 * 3)
 check("STEP sheet, knob 2 up: 10 %", e.r8(MEM + OFF_T + 16 + 4) == 10, e.r8(MEM + OFF_T + 16 + 4))
 e.call("euc_page_sig")
 s1 = e.uc.reg_read(A.UC_ARM_REG_R0)
-e.call("euc_page_knob", 1, 20)
+e.call("euc_page_knob", 1, 80)
 e.call("euc_page_sig")
 check("the page's signature changes with a value (it repaints)", e.uc.reg_read(A.UC_ARM_REG_R0) != s1)
 

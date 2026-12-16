@@ -11,6 +11,7 @@ BUILD = b"AO"  # Tools screen shows 3.1.<BUILD> (one or two characters: the stri
 
 B2_BASE = 0x08100000
 BLOB_ORG = 0x08120000                  # the MCL blob's place in the payload (src/mcl_bb/mcl_blob.ld)
+CODE2_ORG = 0x08190000                 # the second block of machines' code (EUCLID: src/cave.ld.in BANK2B), past where the MCL blob ends
 CAVE = bytearray(open(os.path.join(ROOT, "out", "cave.bin"), "rb").read())
 assert STOCK_END + len(CAVE) <= B2_BASE, "the core does not fit in flash bank 1"
 
@@ -42,10 +43,16 @@ if HAS_B2:
     _code = open(os.path.join(ROOT, "out", "b2code.bin"), "rb").read()
     _itcm = open(os.path.join(ROOT, "out", "itcm2.bin"), "rb").read()
     _blob = os.path.join(ROOT, "out", "mcl.bin")
+    _code2 = open(os.path.join(ROOT, "out", "b2code2.bin"), "rb").read() if os.path.exists(os.path.join(ROOT, "out", "b2code2.bin")) else b""
     _top = BLOB_ORG - B2_BASE + ((os.path.getsize(_blob) + 31) & ~31) if "mclblob" in _args else (32 + len(_code) + 31) & ~31
     assert 32 + len(_code) <= BLOB_ORG - B2_BASE, "the machines' code runs into the MCL blob's place"
+    if _code2:
+        assert _top <= CODE2_ORG - B2_BASE, "the MCL blob runs into the second code block"
+        _top = (CODE2_ORG - B2_BASE + len(_code2) + 31) & ~31
     _pay = bytearray(b"\xff" * ((_top + len(_itcm) + 31) & ~31))
     _pay[32:32 + len(_code)] = _code
+    if _code2:
+        _pay[CODE2_ORG - B2_BASE:CODE2_ORG - B2_BASE + len(_code2)] = _code2
     _pay[_top:_top + len(_itcm)] = _itcm
     B2_LAYOUT = dict(itcm_off=_top, itcm_len=len(_itcm), itcm_dst=_sym["__itcm2_start"], length=len(_pay), expect_sum_at=_sym["b2_expect_sum"])
     PATCHES.append((B2_BASE, b"", bytes(_pay)))

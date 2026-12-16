@@ -11,6 +11,8 @@
  *              FEEL     PROBABILITY ACCENT VEL SWING CHANNEL
  *              STEP     STEP  STEP PROB  ACCENT  (the step picked on the ring)
  *              OUT      OUTPUT CHANNEL MUTE
+ *              FX       ARP (MODE RATE OCTAVES), then SCALE (SCALE ROOT HARMONY), then RANDOM (NOTE OCTAVE VELOCITY): each tap on FX
+ *                       goes to the next of the three
  * Knobs: STEP_COUNTS a step (a guess, as the TRIG page's: tune on the unit).
  */
 #include <stdint.h>
@@ -39,31 +41,38 @@ unsigned looper_running(void);
 #define C_PINK   0x20
 
 #define TOP         16
-#define STEP_COUNTS 20
+#define STEP_COUNTS 80            /* encoder counts a step (v1.1: 4x slower than v1's 20, from the unit) */
 #define LIT_BLOCKS  40            /* a track's light stays on this long after a hit (~110 ms) */
 #define DTAP_BLOCKS 150           /* two taps on a track row within ~0.4 s: mute */
 #define ROW_H       19
 #define CELL_H      28
 
-enum { SH_PATTERN, SH_SOUND, SH_FEEL, SH_STEP, SH_OUT };
+enum { SH_PATTERN, SH_SOUND, SH_FEEL, SH_STEP, SH_OUT, SH_ARP, SH_SCALE, SH_RAND };
 enum { V_STEPS, V_PULSES, V_ROT, V_DIV, V_NOTE, V_CHORD, V_VEL, V_GATE, V_PROB, V_ACC, V_SWING, V_CHAN, V_STEP, V_SPROB, V_SACC,
-       V_OUT, V_MUTE, VALUES, V_NONE = -1 };
+       V_OUT, V_MUTE, V_ARP, V_ARATE, V_AOCT, V_SCALE, V_ROOT, V_HARM, V_RNOTE, V_ROCT, V_RVEL, VALUES, V_NONE = -1 };
 static const char *const val_name[VALUES] = {"STEPS", "PULSES", "ROTATE", "DIVISION", "NOTE", "CHORD", "VELOCITY", "GATE",
                                              "PROBABILITY", "ACCENT VEL", "SWING", "CHANNEL", "STEP", "STEP PROB", "ACCENT",
-                                             "OUTPUT", "MUTE"};
-static const int8_t sheet_vals[EUC_SHEETS][4] = {
+                                             "OUTPUT", "MUTE", "ARP", "ARP RATE", "OCTAVES", "SCALE", "ROOT", "HARMONY",
+                                             "RND NOTE", "RND OCTAVE", "RND VEL"};
+static const int8_t sheet_vals[EUC_PAGES][4] = {
     {V_STEPS, V_PULSES, V_ROT, V_DIV},
     {V_NOTE, V_CHORD, V_VEL, V_GATE},
     {V_PROB, V_ACC, V_SWING, V_CHAN},
     {V_STEP, V_SPROB, V_SACC, V_NONE},
     {V_OUT, V_CHAN, V_MUTE, V_NONE},
+    {V_ARP, V_ARATE, V_AOCT, V_NONE},
+    {V_SCALE, V_ROOT, V_HARM, V_NONE},
+    {V_RNOTE, V_ROCT, V_RVEL, V_NONE},
 };
-static const char *const sheet_hint[EUC_SHEETS] = {
+static const char *const sheet_hint[EUC_PAGES] = {
     "Hits spread evenly.",              /* (at most 24 characters: the panel's width) */
     "What each hit plays.",
     "Chance, accent, shuffle.",
     "Tap the ring for a step.",
     "PADS = this Blackbox.",
+    "FX 1/3: ARP. Tap FX: next",
+    "FX 2/3: SCALE. Tap FX",
+    "FX 3/3: RANDOM. Tap FX",
 };
 
 #define UI (&m->ui)
@@ -107,84 +116,130 @@ static const char *out_name(int o)
 }
 
 static int sel_trk(const struct euc_mem *m) { return UI->sel & (EUC_TRACKS - 1); }
-static int sheet_of(const struct euc_mem *m) { return UI->sheet < EUC_SHEETS ? UI->sheet : 0; }
+static int sheet_of(const struct euc_mem *m) { return UI->sheet < EUC_PAGES ? UI->sheet : 0; }
 static int step_of(const struct euc_mem *m, const struct euc_track *t) { return UI->step < t->steps ? UI->step : t->steps - 1; }
 
-static void value_text(const struct euc_mem *m, int v, char *b)
+static const char *root_name(int r)
+{
+    static const char *const nm[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    return nm[(unsigned)r % 12u];
+}
+static const char *out_name_i(int o) { return out_name(o); }
+static const char *mute_name(int o) { return o ? "ON" : "OFF"; }
+
+/* How each value is kept, shown and turned: most are one byte of the track (or of its FX) between lo and hi. */
+enum { K_NUM, K_PCT, K_PM, K_PCTOFF, K_NOTE, K_LIST, K_WRAP, K_CHAN, K_SPECIAL };
+struct vd {
+    uint8_t fx, off, lo, hi, mul, kind;
+    const char *(*name)(int);
+};
+static const struct vd vds[VALUES] = {
+    [V_STEPS] = {0, 0, 1, EUC_MAX, 1, K_SPECIAL, 0},
+    [V_PULSES] = {0, 1, 0, EUC_MAX, 1, K_SPECIAL, 0},
+    [V_ROT] = {0, 2, 0, 0, 1, K_SPECIAL, 0},
+    [V_DIV] = {0, 3, 0, EUC_DIVS - 1, 1, K_LIST, euc_div_name},
+    [V_NOTE] = {0, 4, 0, 127, 1, K_NOTE, 0},
+    [V_CHORD] = {0, 5, 0, EUC_CHORDS - 1, 1, K_LIST, euc_chord_name},
+    [V_VEL] = {0, 6, 1, 127, 1, K_NUM, 0},
+    [V_GATE] = {0, 7, 5, 100, 5, K_PCT, 0},
+    [V_PROB] = {0, 8, 0, 100, 5, K_PCT, 0},
+    [V_ACC] = {0, 9, 1, 127, 1, K_NUM, 0},
+    [V_SWING] = {0, 10, 50, 75, 1, K_PCT, 0},
+    [V_CHAN] = {0, 11, 0, 15, 1, K_CHAN, 0},
+    [V_STEP] = {0, 0, 0, 0, 1, K_SPECIAL, 0},
+    [V_SPROB] = {0, 0, 0, 0, 1, K_SPECIAL, 0},
+    [V_SACC] = {0, 0, 0, 0, 1, K_SPECIAL, 0},
+    [V_OUT] = {0, 12, 1, 3, 1, K_LIST, out_name_i},
+    [V_MUTE] = {0, 13, 0, 1, 1, K_LIST, mute_name},
+    [V_ARP] = {1, 0, 0, EUC_ARPS - 1, 1, K_LIST, euc_arp_name},
+    [V_ARATE] = {1, 1, 0, EUC_ARP_RATES - 1, 1, K_LIST, euc_arp_rate_name},
+    [V_AOCT] = {1, 2, 1, 4, 1, K_NUM, 0},
+    [V_SCALE] = {1, 4, 0, EUC_SCALES - 1, 1, K_LIST, euc_scale_name},
+    [V_ROOT] = {1, 5, 0, 11, 1, K_WRAP, root_name},
+    [V_HARM] = {1, 6, 0, EUC_HARMS - 1, 1, K_LIST, euc_harm_name},
+    [V_RNOTE] = {1, 8, 0, 12, 1, K_PM, 0},
+    [V_ROCT] = {1, 9, 0, 100, 5, K_PCTOFF, 0},
+    [V_RVEL] = {1, 10, 0, 64, 2, K_PM, 0},
+};
+
+static uint8_t *vbyte(struct euc_mem *m, const struct vd *d)
+{
+    int k = sel_trk(m);
+    return d->fx ? (uint8_t *)&m->fx[k] + d->off : (uint8_t *)&m->t[k] + d->off;
+}
+
+static void value_text(struct euc_mem *m, int v, char *b)
 {
     const struct euc_track *t = &m->t[sel_trk(m)];
-    int s = step_of(m, t);
+    const struct vd *d = &vds[v];
+    int s = step_of(m, t), x = *vbyte(m, d);
     char *p = b;
-    switch (v) {
-    case V_STEPS: p = put_u(p, t->steps); break;
-    case V_PULSES: p = put_u(p, t->pulses); break;
-    case V_ROT: p = put_u(p, t->rot); break;
-    case V_DIV: p = put_s(p, euc_div_name(t->div)); break;
-    case V_NOTE: p = put_note(p, t->note); break;
-    case V_CHORD: p = put_s(p, euc_chord_name(t->chord)); break;
-    case V_VEL: p = put_u(p, t->vel); break;
-    case V_GATE: p = put_u(p, t->gate); *p++ = '%'; break;
-    case V_PROB: p = put_u(p, t->prob); *p++ = '%'; break;
-    case V_ACC: p = put_u(p, t->acc_vel); break;
-    case V_SWING: p = put_u(p, t->swing); *p++ = '%'; break;
-    case V_CHAN: p = put_u(p, (unsigned)t->chan + 1u); break;
-    case V_STEP: p = put_u(p, (unsigned)s + 1u); p = put_s(p, euc_hit(t, s) ? " HIT" : " REST"); break;
-    case V_SPROB:
-        if (t->sprob[s] == EUC_PROB_TRACK)
-            p = put_s(p, "TRACK");
-        else {
-            p = put_u(p, t->sprob[s]);
+    switch (d->kind) {
+    case K_NUM: p = put_u(p, (unsigned)x); break;
+    case K_PCT: p = put_u(p, (unsigned)x); *p++ = '%'; break;
+    case K_CHAN: p = put_u(p, (unsigned)x + 1u); break;
+    case K_NOTE: p = put_note(p, x); break;
+    case K_LIST: case K_WRAP: p = put_s(p, d->name(x)); break;
+    case K_PM: case K_PCTOFF:
+        if (!x) {
+            p = put_s(p, "OFF");
+        } else if (d->kind == K_PM) {
+            p = put_s(p, "+-");
+            p = put_u(p, (unsigned)x);
+        } else {
+            p = put_u(p, (unsigned)x);
             *p++ = '%';
         }
         break;
-    case V_SACC: p = put_s(p, (t->sacc[s >> 3] >> (s & 7)) & 1 ? "ON" : "OFF"); break;
-    case V_OUT: p = put_s(p, out_name(t->out)); break;
-    case V_MUTE: p = put_s(p, t->mute ? "ON" : "OFF"); break;
-    default: break;
+    default:
+        if (v == V_STEP) {
+            p = put_u(p, (unsigned)s + 1u);
+            p = put_s(p, euc_hit(t, s) ? " HIT" : " REST");
+        } else if (v == V_SPROB && t->sprob[s] != EUC_PROB_TRACK) {
+            p = put_u(p, t->sprob[s]);
+            *p++ = '%';
+        } else if (v == V_SPROB) {
+            p = put_s(p, "TRACK");
+        } else if (v == V_SACC) {
+            p = put_s(p, mute_name((t->sacc[s >> 3] >> (s & 7)) & 1));
+        } else {
+            p = put_u(p, (unsigned)x);               /* STEPS PULSES ROTATE */
+        }
     }
     *p = 0;
 }
 
 static int clampi(int x, int lo, int hi) { return x < lo ? lo : x > hi ? hi : x; }
+static int wrap(int x, int n) { return (x % n + n) % n; }
 
 static void step_value(struct euc_mem *m, int v, int n)
 {
     struct euc_track *t = &m->t[sel_trk(m)];
+    const struct vd *d = &vds[v];
+    uint8_t *b = vbyte(m, d);
     int s = step_of(m, t);
-    switch (v) {
-    case V_STEPS:
+    if (d->kind == K_WRAP) {
+        *b = (uint8_t)(d->lo + wrap(*b - d->lo + n, d->hi - d->lo + 1));
+    } else if (d->kind != K_SPECIAL) {
+        *b = (uint8_t)clampi(*b + n * d->mul, d->lo, d->hi);
+    } else if (v == V_STEPS) {
         t->steps = (uint8_t)clampi(t->steps + n, 1, EUC_MAX);
         if (t->pulses > t->steps)
             t->pulses = t->steps;
         t->rot = (uint8_t)(t->rot % t->steps);
-        break;
-    case V_PULSES: t->pulses = (uint8_t)clampi(t->pulses + n, 0, t->steps); break;
-    case V_ROT: t->rot = (uint8_t)(((t->rot + n) % t->steps + t->steps) % t->steps); break;   /* (wraps round: endless, as the knob) */
-    case V_DIV: t->div = (uint8_t)clampi(t->div + n, 0, EUC_DIVS - 1); break;
-    case V_NOTE: t->note = (uint8_t)clampi(t->note + n, 0, 127); break;
-    case V_CHORD: t->chord = (uint8_t)clampi(t->chord + n, 0, EUC_CHORDS - 1); break;
-    case V_VEL: t->vel = (uint8_t)clampi(t->vel + n, 1, 127); break;
-    case V_GATE: t->gate = (uint8_t)clampi(t->gate + n * 5, 5, 100); break;
-    case V_PROB: t->prob = (uint8_t)clampi(t->prob + n * 5, 0, 100); break;
-    case V_ACC: t->acc_vel = (uint8_t)clampi(t->acc_vel + n, 1, 127); break;
-    case V_SWING: t->swing = (uint8_t)clampi(t->swing + n, 50, 75); break;
-    case V_CHAN: t->chan = (uint8_t)clampi(t->chan + n, 0, 15); break;
-    case V_STEP: UI->step = (uint8_t)(((s + n) % t->steps + t->steps) % t->steps); break;
-    case V_SPROB: {                                    /* below 0 %: TRACK (the step follows the track's probability) */
-        int p = t->sprob[s] == EUC_PROB_TRACK ? -5 : t->sprob[s];
-        p = clampi(p + n * 5, -5, 100);
-        t->sprob[s] = (uint8_t)(p < 0 ? EUC_PROB_TRACK : p);
-        break;
-    }
-    case V_SACC:
-        if (n > 0)
-            t->sacc[s >> 3] |= (uint8_t)(1u << (s & 7));
-        else
-            t->sacc[s >> 3] &= (uint8_t)~(1u << (s & 7));
-        break;
-    case V_OUT: t->out = (uint8_t)clampi(t->out + n, 1, 3); break;
-    case V_MUTE: t->mute = n > 0; break;
-    default: break;
+    } else if (v == V_PULSES) {
+        t->pulses = (uint8_t)clampi(t->pulses + n, 0, t->steps);
+    } else if (v == V_ROT) {
+        t->rot = (uint8_t)wrap(t->rot + n, t->steps);   /* (wraps round: endless, as the knob) */
+    } else if (v == V_STEP) {
+        UI->step = (uint8_t)wrap(s + n, t->steps);
+    } else if (v == V_SPROB) {                       /* below 0 %: TRACK (the step follows the track's probability) */
+        int q = t->sprob[s] == EUC_PROB_TRACK ? -5 : t->sprob[s];
+        q = clampi(q + n * 5, -5, 100);
+        t->sprob[s] = (uint8_t)(q < 0 ? EUC_PROB_TRACK : q);
+    } else if (v == V_SACC) {
+        uint8_t bit = (uint8_t)(1u << (s & 7));
+        t->sacc[s >> 3] = (uint8_t)(n > 0 ? t->sacc[s >> 3] | bit : t->sacc[s >> 3] & ~bit);
     }
 }
 
@@ -280,10 +335,22 @@ static void draw_ring(const struct euc_mem *m, int w, int foot)
     p = put_note(b, t->note);
     *p = 0;
     lp_text_c(g.cx - 40, g.cy - 12, 80, b, t->mute ? C_GREY : C_WHITE, 2);
+    const struct euc_fx *f = &m->fx[sel_trk(m)];
     if (t->mute)
         lp_text_c(g.cx - 40, g.cy + 8, 80, "MUTED", C_RED, 1);
     else if (t->chord)
         lp_text_c(g.cx - 40, g.cy + 8, 80, euc_chord_name(t->chord), C_LIGHT, 1);
+    if (!t->mute && (f->arp || f->scale)) {              /* the FX that change what plays, under it */
+        p = put_s(b, f->arp ? "ARP " : "");
+        if (f->arp)
+            p = put_s(p, euc_arp_name(f->arp));
+        if (f->arp && f->scale)
+            *p++ = ' ';
+        if (f->scale)
+            p = put_s(p, euc_scale_name(f->scale));
+        *p = 0;
+        lp_text_c(g.cx - 50, g.cy + 20, 100, b, C_PINK, 1);
+    }
 }
 
 static int panel_x(int w) { return w / 2 + 4; }
@@ -312,7 +379,7 @@ static void draw_tracks(const struct euc_mem *m, int w)
     }
 }
 
-static void draw_cells(const struct euc_mem *m, int w, int d0)
+static void draw_cells(struct euc_mem *m, int w, int d0)
 {
     int x0 = panel_x(w), pw = w - x0 - 4, cw = (pw - 2) / 2, sh = sheet_of(m);
     char b[24];
@@ -332,7 +399,7 @@ void euc_page_draw(int w, int foot)
     struct euc_mem *m = euc_mem();
     lp_box(1, 1, w - 2, TOP - 2, C_BG);
     lp_box(1, TOP, w - 2, foot - TOP, C_BG);
-    lp_text(6, 3, "EUCLID v1.0", C_CYAN, 1);
+    lp_text(6, 3, "EUCLID v1.1", C_CYAN, 1);
     if (!m) {
         lp_text(6, TOP + 10, "NO MEMORY FOR EUCLID THIS BOOT", C_REC, 1);
         return;
@@ -390,10 +457,12 @@ void euc_page_touch(int x, int d, int w, int foot)
     }
 }
 
-void euc_page_sheet(int sheet)
+void euc_page_sheet(int sheet)                      /* a footer button: 0..4 its sheet, 5 FX (ARP, then SCALE, RANDOM in turn on each tap) */
 {
     struct euc_mem *m = euc_mem();
     if (m && sheet >= 0 && sheet < EUC_SHEETS) {
+        if (sheet == SH_ARP)
+            sheet = UI->sheet >= SH_ARP && UI->sheet < SH_RAND ? UI->sheet + 1 : SH_ARP;
         UI->sheet = (uint8_t)sheet;
         for (int i = 0; i < 4; i++)
             UI->kacc[i] = 0;
@@ -403,7 +472,8 @@ void euc_page_sheet(int sheet)
 int euc_page_sheet_now(void)
 {
     struct euc_mem *m = euc_mem();
-    return m ? sheet_of(m) : 0;
+    int s = m ? sheet_of(m) : 0;
+    return s > SH_ARP ? SH_ARP : s;                  /* (ARP, SCALE and RANDOM are all the FX button) */
 }
 
 void euc_page_knob(int knob, int counts)             /* knob: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right (looper_page.c's knob_slot) */
@@ -432,6 +502,9 @@ uint32_t euc_page_sig(void)
     for (int k = 0; k < EUC_TRACKS; k++) {
         h = (h ^ m->pos[k] ^ (uint32_t)lit(m, k) << 8 ^ (uint32_t)m->t[k].mute << 9 ^ (uint32_t)m->t[k].steps << 10 ^ (uint32_t)m->t[k].pulses << 17) * 16777619u;
         h = (h ^ m->t[k].note ^ (uint32_t)m->t[k].out << 8) * 16777619u;
+        const uint8_t *fq = (const uint8_t *)&m->fx[k];
+        for (unsigned i = 0; i < sizeof m->fx[0]; i++)
+            h = (h ^ fq[i]) * 16777619u;
     }
     h = (h ^ UI->sel ^ (uint32_t)UI->sheet << 4 ^ (uint32_t)UI->step << 8 ^ (uint32_t)m->running << 16 ^ m->lost << 17) * 16777619u;
     return h;

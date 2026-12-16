@@ -31,5 +31,6 @@ arm-none-eabi-gcc $CF -c -o out/obj/b2stubs.o out/b2stubs.S
 arm-none-eabi-gcc $CF -Os -ffreestanding -nostdlib -fno-builtin -T out/cave.ld -Wl,-e,0 -o out/cave.elf $OBJS out/obj/b2stubs.o
 arm-none-eabi-objcopy -O binary -j .itcm -j .cave out/cave.elf out/cave.bin
 arm-none-eabi-objcopy -O binary -j .bank2 out/cave.elf out/b2code.bin
+arm-none-eabi-objcopy -O binary -j .bank2b out/cave.elf out/b2code2.bin
 arm-none-eabi-objcopy -O binary -j .itcm2 out/cave.elf out/itcm2.bin
 arm-none-eabi-size -A out/cave.elf | grep -E 'cave|itcm|bank2'

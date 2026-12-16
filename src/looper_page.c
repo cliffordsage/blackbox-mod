@@ -413,7 +413,10 @@ int looper_page_hit(int x, int d, int *track, float *val)
             return Z_NONE;                                        /* (MCL: no tabs, no sheets: its footer is the clock, mcl_page_down) */
         if (P->mode == M_SMPLR || P->mode == M_TRIG || P->mode == M_EUC) {   /* the sheets (track >= 10 tells Z_TAB apart) */
             int sh = (x - 3) / 60;
-            if (x >= 3 && sh < (P->mode == M_TRIG ? 3 : P->mode == M_EUC ? EUC_SHEETS : SM_SHEETS) && (x - 3) % 60 < 58) {
+            if (P->mode == M_EUC)
+                sh = (x - 3) / EUC_SHEET_PITCH;
+            if (x >= 3 && sh < (P->mode == M_TRIG ? 3 : P->mode == M_EUC ? EUC_SHEETS : SM_SHEETS) &&
+                (x - 3) % (P->mode == M_EUC ? EUC_SHEET_PITCH : 60) < (P->mode == M_EUC ? EUC_SHEET_W : 58)) {
                 *track = 10 + sh;
                 return Z_TAB;
             }
@@ -1270,11 +1273,11 @@ static void draw_footer(const struct lay *L)
         x0 = P->w;
     }
     if (P->mode == M_EUC) {                                       /* EUCLID: the knob sheets in the footer */
-        static const char *const eh[EUC_SHEETS] = {"PATTERN", "SOUND", "FEEL", "STEP", "OUT"};
+        static const char *const eh[EUC_SHEETS] = {"PATTERN", "SOUND", "FEEL", "STEP", "OUT", "FX"};
         for (int i = 0; i < EUC_SHEETS; i++) {
             int on = euc_page_sheet_now() == i;
-            frame(3 + 60 * i, L->foot_y + 2, 58, FOOT - 3, on ? C_CYAN : C_RAIL, 1);
-            text_c(3 + 60 * i, L->foot_y + 4, 58, eh[i], on ? C_CYAN : C_GREY, 1);
+            frame(3 + EUC_SHEET_PITCH * i, L->foot_y + 2, EUC_SHEET_W, FOOT - 3, on ? C_CYAN : C_RAIL, 1);
+            text_c(3 + EUC_SHEET_PITCH * i, L->foot_y + 4, EUC_SHEET_W, eh[i], on ? C_CYAN : C_GREY, 1);
         }
         x0 = P->w;
     }

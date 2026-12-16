@@ -98,5 +98,9 @@ def flash(objs):
 stub_obj = ["out/obj/b2stubs.o"]
 t = open("src/cave.ld.in").read()
 t = t.replace("@ITCM_CORE@", pat(core_objs, "core")).replace("@ITCM_MACH@", pat(mach_objs, "mach"))
-t = t.replace("@CAVE_OBJS@", flash(core_objs + stub_obj)).replace("@B2_OBJS@", flash(mach_objs))
+# Machines whose code goes to the second bank 2 block (src/cave.ld.in BANK2B, past the MCL blob's place): the first block is full.
+B2B = {"euc", "euc_page"}
+b2b_objs = [o for o in mach_objs if name(o) in B2B]
+t = t.replace("@CAVE_OBJS@", flash(core_objs + stub_obj)).replace("@B2_OBJS@", flash([o for o in mach_objs if o not in b2b_objs]))
+t = t.replace("@B2B_OBJS@", flash(b2b_objs))
 open("out/cave.ld", "w").write(t)

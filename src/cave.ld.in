@@ -10,6 +10,7 @@
 MEMORY {
   CAVE  (rx)  : ORIGIN = 0x080F1E78, LENGTH = 0xE188
   BANK2 (rx)  : ORIGIN = 0x08100020, LENGTH = 0x1FFE0
+  BANK2B (rx) : ORIGIN = 0x08190000, LENGTH = 0x20000      /* more machines' code (EUCLID), past the MCL blob's place (0x08120000, ~0x62000 long); patch.py puts it in the payload at 0x90000 */
   ITCM2L (rx) : ORIGIN = 0x20000000, LENGTH = 0x10000      /* (virtual: patch.py moves this image into the payload) */
   ITCM  (rwx) : ORIGIN = 0x00000200, LENGTH = 0xFE00
 }
@@ -35,5 +36,8 @@ SECTIONS {
   .bank2 : {
 @B2_OBJS@
   } > BANK2
+  .bank2b : {
+@B2B_OBJS@
+  } > BANK2B
   /DISCARD/ : { *(.data .data.* .bss .bss.* COMMON .ARM.exidx* .comment) }
 }

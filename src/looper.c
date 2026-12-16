@@ -821,7 +821,7 @@ void looper_in(void *obj, float **bufs, int frames)
     if (frames > 0 && !bb_hide[2])
         t2m_audio(bufs[0], bufs[1], frames);      /* Trigger2MIDI on both inputs (src/t2m_bb.c) */
     if (frames > 0)
-        euc_block();                              /* EUCLID's steps (src/euc.c) */
+        euc_block(frames);                        /* EUCLID's steps (src/euc.c) */
     crash_bc(BC_AUDIO, 0);
     fw_in_tail(obj, bufs, frames);
 }

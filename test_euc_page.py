@@ -107,15 +107,20 @@ def inside(f):
 os.makedirs("out/euc_test", exist_ok=True)
 names = ["pattern", "sound", "feel", "step", "out"]
 for i, n in enumerate(names):
-    tap(3 + 60 * i + 10, 216)                                 # the footer's sheet
+    tap(3 + 51 * i + 10, 216)                                 # the footer's sheet
     check(f"footer tap: sheet {n}", e.r8(MEM + OFF_UI + 1) == i, e.r8(MEM + OFF_UI + 1))
     f = picture(n)
     check(f"sheet {n}: inside the screen, drawn", inside(f) and len(pixels) > 800, len(pixels))
+for j, n in enumerate(["arp", "scale", "random"]):            # FX: each tap the next of its three
+    tap(3 + 51 * 5 + 10, 216)
+    check(f"FX tap {j + 1}: the {n} sheet", e.r8(MEM + OFF_UI + 1) == 5 + j, e.r8(MEM + OFF_UI + 1))
+    f = picture("fx_" + n)
+    check(f"sheet fx {n}: inside the screen, drawn", inside(f) and len(pixels) > 800, len(pixels))
 tap(3 + 10, 216)
 steps0 = e.r8(MEM)
-knob(0, 40)
+knob(0, 160)
 check("knob top-left on PATTERN through the page: STEPS +2", e.r8(MEM) == steps0 + 2, (steps0, e.r8(MEM)))
-knob(1, 20)
+knob(1, 80)
 check("knob top-right: PULSES +1", e.r8(MEM + 1) == 5, e.r8(MEM + 1))
 picture("pattern2")
 print(f"\n{'ALL PASS' if not fails else str(fails) + ' FAILED'}")
