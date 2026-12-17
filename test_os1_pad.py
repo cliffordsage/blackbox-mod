@@ -89,6 +89,7 @@ def make_store(addr, arr, entries, cap=64, vtable=0):
 PADS = [0x24063000, 0x24063200, 0x24063400]
 OBJ, OBJ2, BUF, LBUF, RBUF, SRC = 0x24064000, 0x24064400, 0x24064800, 0x24065000, 0x24066000, 0x24064900
 N = 256
+CAP = 512                                         # the voice buffer's capacity: more than the block (src holds the block)
 rendered = []
 e.stub(0x08055BB8, lambda: rendered.append((e.arg(0), e.arg(1), e.arg(2), e.arg(3))))   # the stock voice render
 
@@ -116,11 +117,12 @@ def voice(pad, obj=OBJ, rate=1.0, advance=True, pos=None):
     posd[obj] = P + int(N * rate)
     e.uc.mem_write(LBUF, struct.pack(f"<{N}f", *([0.25] * N)))
     e.uc.mem_write(RBUF, struct.pack(f"<{N}f", *([0.25] * N)))
-    e.uc.mem_write(BUF, struct.pack("<IIIIBB", N, N, LBUF, RBUF, 0, 1))
+    e.uc.mem_write(BUF, struct.pack("<IIIIBB", CAP, CAP, LBUF, RBUF, 0, 1))   # the reader leaves the count at the whole capacity (0x0804d934)
     e.uc.mem_write(SRC, struct.pack("<IIIIBB", N, N, 0, 0, 0, 1))
     rendered.clear()
     e.call("lira_render", pad, obj, BUF, SRC, count=5_000_000)
     assert rendered == [(pad, obj, BUF, SRC)], rendered       # the stock render always follows, same arguments
+    blk_n.append(e.r32(BUF + 4))
     l = struct.unpack(f"<{N}f", e.uc.mem_read(LBUF, 4 * N))
     r = struct.unpack(f"<{N}f", e.uc.mem_read(RBUF, 4 * N))
     return l, r
@@ -130,7 +132,7 @@ def rms(x):
     return math.sqrt(sum(v * v for v in x) / len(x))
 
 
-
+blk_n = []
 posd = {}
 OBJS = [0x24064000 + 0x400 * k for k in range(6)] if False else [0x24064000, 0x24064400, 0x24069000, 0x24069400, 0x24069800]
 
@@ -176,6 +178,7 @@ check("OpenSynth pad: it sounds", rms(outs[-20 * N:]) > 0.02, "rms %.4f" % rms(o
 check("OpenSynth pad: left = right (mono: the pad pans)", l == r)
 f0 = pitch(outs[-16 * N:-4 * N])
 check("rate 1 plays C4 (261.6 Hz)", abs(f0 / 261.63 - 1) < 0.02, "%.1f Hz" % f0)
+check("the voice buffer's count is set to the block (src's frames), not its capacity", set(blk_n) == {N}, str(set(blk_n)))
 
 # ---- pitch follows the voice's rate (the Keys screen, the sequencer's notes, MIDI notes) ----
 def play(rate, blocks=24, obj=OBJ2, fresh=True):
@@ -223,7 +226,7 @@ check("after the pad's voices end, a new voice gets a synth voice", rms(l) > 0.0
 
 # ---- a new note on the same pad voice: the reader starts again from the top -> the filter envelope restarts ----
 def env_check():
-    app_pad(0, extra={P0 + 13: 0, P0 + 14: 120, P0 + 15: 0, P0 + 11: 1000, P0 + 9: 300})   # fast filter env, no sustain, full amount, low cutoff
+    app_pad(0, extra={P0 + 10: 0, P0 + 14: 120, P0 + 15: 0, P0 + 11: 1000, P0 + 9: 300})   # fast filter env, no sustain, full amount, low cutoff
     out = play(1.0, blocks=30)
     late = rms(out[-4 * N:])
     l = []

@@ -200,13 +200,13 @@ static const struct octl octls[] = {
     /* page 3: FILTER */
     {O_LIST, P_FLT_TYPE, 1, "Filter:", "os1ftype", o_flt, 5},
     {O_PCT, P_CUTOFF, PCT(81), "Cutoff:", "os1cutoff", 0, 0},
-    {O_PCT, P_RES, PCT(14), "Resonance:", "os1res", 0, 0},
+    {O_PCT, P_FENV_A, PCT(0), "F.Attack:", "os1fatt", 0, 0},           /* (third on the page: on the unit the stock page logic puts this slot / id 0x1e5 back to 0 while a sequence runs or another knob of its group moves; a 0 here is the default) */
     {O_PCT, P_FENV_AMT, PCT(100), "Env Amount:", "os1famt", 0, 0},
     {O_PCT, P_FLT_TRACK, PCT(64), "Key Track:", "os1track", 0, 0},
-    {O_PCT, P_FENV_A, PCT(0), "F.Attack:", "os1fatt", 0, 0},
+    {O_PCT, P_RES, PCT(14), "Resonance:", "os1res", 0, 0},
     {O_PCT, P_FENV_D, PCT(64), "F.Decay:", "os1fdec", 0, 0},
     {O_PCT, P_FENV_S, PCT(32), "F.Sustain:", "os1fsus", 0, 0},
-    /* page 4: MOD */
+    /* MOD: Sync..Pitch Env end the OSC page, the LFO four end the FILTER page */
     {O_LIST, P_OSC2_SYNC, 0, "Sync:", "os1sync", o_off_on, 2},
     {O_LIST, P_OSC2_RING, 0, "Ring Mod:", "os1ring", o_off_on, 2},
     {O_PCT, P_FLT_SAT, PCT(0), "Drive:", "os1drive", 0, 0},
@@ -581,13 +581,14 @@ int lira_pages(uint8_t *app, uint8_t *cell, void *list, int page)
     if (fw_setting(rec, P_MODE) != 0 || (fid != interp_lira && fid != interp_os1))
         return r;
     int n = 8;
-    if (fid == interp_os1) {                 /* OpenSynth: the Main page stays (Level, Pitch, Pan, the pad's ADSR = the amp envelope);
-                                                pages 2, 3, 4 (index 1..3, the Loop, LFO and fourth pages) are OSC, FILTER, MOD */
-        if (page == 0)
+    if (fid == interp_os1) {                 /* OpenSynth: the Main page stays (Level, Pitch, Pan, the pad's ADSR = the amp envelope); the POS and LFO
+                                                pages (index 1, 2) become OSC and FILTER, 12 controls each (the 4 x 3 grid): their own 8, then 4 of MOD
+                                                (OSC: Sync, Ring Mod, Drive, Pitch Env; FILTER: the LFO). A Sample pad has no page at index 3 on the unit. */
+        if (page != 1 && page != 2)
             return r;
         fw_list_clear(list);
-        for (int i = 0; i < n; i++) {
-            unsigned pid = P0 + (unsigned)(page - 1) * 8u + (unsigned)i;
+        for (int i = 0; i < 12; i++) {
+            unsigned pid = P0 + (i < 8 ? (unsigned)(page - 1) * 8u + (unsigned)i : 16u + (unsigned)(page - 1) * 4u + (unsigned)(i - 8));
             fw_list_add(list, pid, fw_setting(rec, pid));
         }
         return r;
@@ -717,23 +718,23 @@ int os1_is_on(const uint8_t *pad)
 }
 
 /* Replaces the tail calls of the voice render (b.w @0x080572ba, 0x0805825e): out holds the voice's sample audio,
-   about to get Level, ADSR, filter and be mixed into src. For a LIRA pad, LIRA's audio goes in instead. */
+   about to get Level, ADSR, filter and be mixed into src. For a LIRA or OpenSynth pad, the synth's audio goes in instead.
+   The block is src's frame count: the reader leaves out's count at its whole capacity (FUN_08055f0c sets it so through
+   0x0804d934 / 0x0804da0c), which can be more than the block, so it is set to the block here, as the render's own setlen
+   does next; everything below (fw_buf_frames(out)) then works on exactly the block. */
 int lira_render(const uint8_t *pad, void *voice, void *out, void *src)
 {
-    if (lira_is_on(pad)) {
+    int lira = lira_is_on(pad), os1 = !lira && os1_is_on(pad);
+    if (lira || os1) {
         int n = fw_buf_frames(src), cap = *(const int32_t *)out;
         if (n > cap)
             n = cap;
-        if (n > 0 && *(const int32_t *)((const uint8_t *)out + 4) < n)
-            *(int32_t *)((uint8_t *)out + 4) = n;           /* as the render's own setlen does next */
-        lira_pad_voice(voice, out, pad);
-    } else if (os1_is_on(pad)) {
-        int n = fw_buf_frames(src), cap = *(const int32_t *)out;
-        if (n > cap)
-            n = cap;
-        if (n > 0 && *(const int32_t *)((const uint8_t *)out + 4) < n)
+        if (n > 0)
             *(int32_t *)((uint8_t *)out + 4) = n;
-        os1_pad_voice(voice, out, pad);
+        if (lira)
+            lira_pad_voice(voice, out, pad);
+        else
+            os1_pad_voice(voice, out, pad);
     }
     return fw_render(pad, voice, out, src);
 }

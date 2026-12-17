@@ -120,14 +120,16 @@ e.call(SET, REC, P0 + 1, 321)
 check("a change made through the setter shows in the page", dict(pages(1))[P0 + 1] == 321)
 e.call(SET, REC, P0 + 1, 1)
 
-# ---- OpenSynth (Fidelity 14): Main page stock; pages 2, 3, 4 = its 24 controls, 8 a page; Fidelity -> OpenSynth turns Loop Mode on ----
+# ---- OpenSynth (Fidelity 14): Main page stock; POS and LFO pages = its 24 controls, 12 a page (8 + 4 of MOD); Fidelity -> OpenSynth turns Loop Mode on ----
 INTERP_OS1 = 14
 make_pad(mode=0, fidelity=INTERP_OS1)
 got = {p: ids(p) for p in range(5)}
 print("OpenSynth pages:", {p: [hex(x) for x in v] for p, v in got.items()})
 check("OpenSynth: the Main page is the stock one (Level, Pitch, ADSR: the pad's envelope is the amp envelope)", got[0] == stock[0])
-check("OpenSynth: pages 2, 3, 4 list its 24 controls in order, 8 each",
-      got[1] == [P0 + i for i in range(8)] and got[2] == [P0 + 8 + i for i in range(8)] and got[3] == [P0 + 16 + i for i in range(8)])
+check("OpenSynth: POS = OSC + Sync / Ring / Drive / Pitch Env, LFO = FILTER + the LFO four (12 each, the 4 x 3 grid)",
+      got[1] == [P0 + i for i in range(8)] + [P0 + 16 + i for i in range(4)]
+      and got[2] == [P0 + 8 + i for i in range(8)] + [P0 + 20 + i for i in range(4)])
+check("OpenSynth: the empty page 4 (none on the unit) stays stock", got[3] == stock[3])
 check("OpenSynth: page 5 is the stock one", got[4] == stock[4])
 check("OpenSynth: a page lists the pool's values (Cutoff 81/127)", dict(pages(2))[P0 + 9] == 638)
 make_pad(mode=0, fidelity=0)
