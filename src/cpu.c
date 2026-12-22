@@ -232,12 +232,22 @@ static void compose(char *buf)
         return;
     }
     char *p = buf;
-    for (const char *v = VERSION; *v && p < buf + 8; v++)
-        *p++ = *v;
-    if (!cpu_long_label) {               /* just the tag: the long readout did not fit the Tools screen's boxes and showed garbage (n8); the load is on the pages' own lines */
+    if (!cpu_long_label) {               /* short: the long readout did not fit the Tools screen's boxes and showed garbage (n8). The tag and the load
+                                            ("34/71%", average / worst block of the last second) take turns in the tag's own box, ~4.5 s each (bit 31 of the cycle counter) */
+        if (M->magic == MAGIC && M->status == STATUS_OK && (DWT_CYCCNT & 0x80000000u)) {
+            p = put_uint(p, (M->avg_shown + 5u) / 10u);
+            *p++ = '/';
+            p = put_uint(p, (M->peak_shown + 5u) / 10u);
+            *p++ = '%';
+        } else {
+            for (const char *v = VERSION; *v && p < buf + 8; v++)
+                *p++ = *v;
+        }
         *p = 0;
         return;
     }
+    for (const char *v = VERSION; *v && p < buf + 8; v++)
+        *p++ = *v;
     if (M->magic == MAGIC && M->status == STATUS_OK) {
         *p++ = ' ';
         p = put_uint(p, (M->avg_shown + 5u) / 10u);
@@ -274,7 +284,14 @@ static void report(void)
         if ((uint32_t)t < 0x24000000u || (uint32_t)t >= 0x24080000u)
             continue;
         const char *c = (const char *)(t + TEXT_CHARS);
-        if (c[0] == '3' && c[1] == '.' && c[2] == '1' && c[3] == '.')
+        int ours = c[0] == '3' && c[1] == '.' && c[2] == '1' && c[3] == '.';
+        if (!ours && c[0] >= '0' && c[0] <= '9')              /* ... or the short load this wrote there ("34/71%") */
+            for (int k = 1; k < 9 && c[k]; k++)
+                if (c[k] == '%') {
+                    ours = c[k + 1] == 0;
+                    break;
+                }
+        if (ours)
             fw_text_set(t, buf);
     }
 }

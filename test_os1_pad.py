@@ -226,7 +226,7 @@ check("after the pad's voices end, a new voice gets a synth voice", rms(l) > 0.0
 
 # ---- a new note on the same pad voice: the reader starts again from the top -> the filter envelope restarts ----
 def env_check():
-    app_pad(0, extra={P0 + 10: 0, P0 + 14: 120, P0 + 15: 0, P0 + 11: 1000, P0 + 9: 300})   # fast filter env, no sustain, full amount, low cutoff
+    app_pad(0, extra={P0 + 13: 0, P0 + 14: 120, P0 + 15: 0, P0 + 11: 1000, P0 + 9: 300})   # fast filter env, no sustain, full amount, low cutoff
     out = play(1.0, blocks=30)
     late = rms(out[-4 * N:])
     l = []

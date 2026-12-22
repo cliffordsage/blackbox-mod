@@ -120,6 +120,23 @@ for i in range(188):
     block(PERIOD // 10, PERIOD * 9 // 10)
 check("after a wait that timed out, the next second measures cleanly again (10/10%)", text(1) == V + " 10/10%" + MB, text(1))
 
+# the image's short readout: the tag and the load take turns in the tag's box (bit 31 of the cycle counter), and the load text is rewritten each second
+e.uc.mem_write(e.sym["cpu_long_label"], b"\x00")
+e.w32(CYC, 0x80000000)
+for i in range(188):
+    block(PERIOD // 5, PERIOD * 4 // 5)
+check("short readout, cycle counter bit 31 set: the load alone ('20/..%': the jump of the counter is that second's peak)",
+      all(text(i).startswith("20/") and text(i).endswith("%") and " " not in text(i) for i in range(3)), [text(i) for i in range(3)])
+for i in range(188):
+    block(PERIOD // 4, PERIOD * 3 // 4)
+check("... updated the next second over its own text ('25/25%')", text(1) == "25/25%", text(1))
+e.w32(CYC, 0x10000000)
+for i in range(188):
+    block(PERIOD // 4, PERIOD * 3 // 4)
+check("... bit 31 clear: back to the tag", text(1) == V, text(1))
+e.uc.mem_write(e.sym["cpu_long_label"], b"\x01")
+labels()
+
 e.w32(CYC, 0xFFFFFFFF - PERIOD * (188 + 50))   # wraps during the second report; the jump itself is absorbed by the first
 for i in range(188 * 2):
     block(PERIOD // 4, PERIOD * 3 // 4)

@@ -44,10 +44,10 @@ sometimes still silent; chords need the pad out of Mono Poly Mode.
 3. Play it: tap the pad (C4), the Keys screen, the sequencer, EUCLID, or MIDI notes on the pad's channel. Up to 4 voices
    a pad, 2 OpenSynth pads at once.
 4. The Main page is the pad's own: Level, Pitch, Pan and its **ADSR is the amp envelope**; FX sends work as on any pad.
-   The POS and LFO pages are the synth, 12 controls each: **OSC** (Osc1 / Osc2 waves, Osc2 pitch and fine, mix, FM, sub,
-   PW / colour, then sync, ring mod, drive, pitch envelope) and **FILTER** (LP12 / LP24 / HP12 / BP12 / Ladder, cutoff,
-   filter attack, envelope amount, key track, resonance, filter decay / sustain, then LFO destination / wave / speed /
-   depth). Saved with the project (bbmod.bin).
+   The POS page is the synth, all 24 controls in groups of 4: **OSC** (Osc1 / Osc2 waves, Osc2 pitch and fine, mix, FM,
+   sub, PW / colour), **FILTER** (LP12 / LP24 / HP12 / BP12 / Ladder, cutoff, resonance, envelope amount, key track,
+   filter A / D / S) and **MOD** (sync, ring mod, drive, pitch envelope, LFO destination / wave / speed / depth). The LFO
+   and Config pages stay the pad's own. Saved with the project (bbmod.bin).
 
 Left out of the port for CPU: Osc 1 detune, unison, the plug-in's own delay / chorus / EQ (use the Blackbox's FX), the
 arpeggiator. A sample at another rate than 48 kHz plays out of tune (the synth takes its pitch from the sample's
