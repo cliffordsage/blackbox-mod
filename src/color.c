@@ -15,6 +15,10 @@
  *
  * The machines' pages put their own themes in the CLUT (looper_page.c clut_write): they pass their colours through color_map() and say here
  * which theme shows, and color_present() leaves the CLUT alone until a stock screen is back.
+ *
+ * OpenSynth's Pos page: the rows of its 24 controls get a background a group of four (color_row). Stock has no spare colours, but the CLUT has 256 places
+ * and stock uses the first 34, so the group colours follow them (GROUP_IX..). They go through map() like the rest and so follow the Colour tab.
+ * (The CLUT size in FGPFCCR does not limit the look-up: stock's own layer set-up, 0x0807ae54, clears it before every frame.)
  */
 #include <stdint.h>
 #include "color.h"
@@ -32,6 +36,18 @@
 #define DMA2D_BGCLUT  ((volatile uint32_t *)0x52001800u)
 #define PAL_STOCK     ((const uint32_t *)0x080f1d80u)
 #define PAL_N         34
+#define GROUP_IX      PAL_N                          /* the first palette index stock does not use */
+#define fw_fill_clip ((void (*)(const void *, const void *, unsigned, void *))FN(0x0808ea56))
+
+/* Dark enough for the white text, and none like the pink of the selected row or the cyan of the tab. */
+static const uint32_t group_col[OS1_GROUPS] = {
+    0xff2c58a0,     /* oscillators: blue */
+    0xff186e6e,     /* mix, FM, sub, pulse width: teal */
+    0xff96541a,     /* filter: orange */
+    0xff48742a,     /* filter envelope: green */
+    0xff963434,     /* sync, ring mod, drive, pitch env: red */
+    0xff6a48a4,     /* LFO: purple */
+};
 
 void bkp_enable(void);
 uint32_t crash_irq_off(void);
@@ -103,12 +119,13 @@ uint32_t color_map(uint32_t argb)
     return map(argb, settings());
 }
 
-/* Replaces stock's CLUT load at boot (bl @0x08041a44): the CLUT holds the stock colours now. (The backup SRAM outlives a restart, the CLUT does not.) */
+/* Replaces stock's CLUT load at boot (bl @0x08041a44): the CLUT holds the stock colours now, but not the groups', so the first frame writes it whatever the
+ * settings. (The backup SRAM outlives a restart, the CLUT does not.) */
 void color_boot(void *display)
 {
     fw_clut_init(display);
     bkp_enable();
-    COLOR_ST->key = COLOR_STOCK;
+    COLOR_ST->key = COLOR_NONE;
     COLOR_ST->theme = 0;
 }
 
@@ -118,17 +135,27 @@ void color_present(void *fb, int layer)
 {
     uint32_t key = settings();
     if (key != COLOR_ST->key && !COLOR_ST->theme) {
-        uint32_t v[PAL_N];
-        for (int i = 0; i < PAL_N; i++)
-            v[i] = map(PAL_STOCK[i], key);
+        uint32_t v[PAL_N + OS1_GROUPS];
+        for (int i = 0; i < PAL_N + OS1_GROUPS; i++)
+            v[i] = map(i < PAL_N ? PAL_STOCK[i] : group_col[i - PAL_N], key);
         uint32_t pm = crash_irq_off();
         int idle = !(DMA2D_CR & 1u) && !((DMA2D_FGPFCCR | DMA2D_BGPFCCR) & 0x20u);
         if (idle)
-            for (int i = 0; i < PAL_N; i++)
+            for (int i = 0; i < PAL_N + OS1_GROUPS; i++)
                 DMA2D_FGCLUT[i] = DMA2D_BGCLUT[i] = v[i];
         crash_irq_on(pm);
         if (idle)
             COLOR_ST->key = key;
     }
     fw_present(fb, layer);
+}
+
+/* Replaces the background fill of a settings row that is not the selected one (bl @0x080b976e in the row's draw, FUN_080b9710): rect is the row's +4, and the
+ * row has its parameter id at +0x324. The ids are OpenSynth's (and the hidden LIRA pad mode's); no other row changes. */
+void color_row(const uint8_t *rect, const void *clip, unsigned color, void *fb)
+{
+    unsigned k = *(const uint16_t *)(rect + 0x320) - OS1_ID0;
+    if (k < 4 * OS1_GROUPS)
+        color = GROUP_IX + k / 4;
+    fw_fill_clip(rect, clip, color, fb);
 }

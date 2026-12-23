@@ -38,7 +38,7 @@ SETS = {
     "tools":    dict(feature="tools", title="Tools settings: Mono Input, ELIRA-8 / SMPLER Out, Machine Filters, Clock Out 2, Clock Level",
                      requires=["comp"], evidence="doc",
                      note="comp registers the settings, tools only shows them. Without a machine the settings do nothing useful."),
-    "color":    dict(feature="tools", title="Interface colours: a Colour tab in Tools (Hue, Saturation, Tint, Tint Hue)", requires=["comp"], evidence="test",
+    "color":    dict(feature="tools", title="Interface colours: a Colour tab in Tools (Hue, Saturation, Tint, Tint Hue); OpenSynth's control groups in colours", requires=["comp"], evidence="test",
                      note="comp registers the settings. Works without `tools` and without a machine; the machines' pages follow the same settings."),
     "b2":       dict(feature="bank2", title="Flash bank 2: the card loader for BBEXTRA.BIN (the machines' code), which every machine needs", requires=["cpu"], evidence="code",
                      note="Needs `cpu`: its boot hook forgets last boot's pairing verdict (b2_boot) and copies the core's ITCM code. On some units the stock installer writes flash bank 1 only, so the machines are a second file the unit programs into bank 2 itself (src/b2.h). Hooks the disk task's file loop."),

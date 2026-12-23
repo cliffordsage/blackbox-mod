@@ -1,5 +1,5 @@
 """Interface colours (src/color.c, patches/color.py) under Unicorn: the colour maths, the DMA2D's CLUT at the moment a frame is presented, the settings' defaults
-and room in the store, and the stock Tools page builders with the fifth tab. NOT checked (hardware only): how the tab looks and the knobs feel."""
+and room in the store, the stock Tools page builders with the fifth tab, and OpenSynth's coloured rows. NOT checked (hardware only): how the tab looks and the knobs feel."""
 import colorsys
 import os
 import struct
@@ -29,6 +29,8 @@ def check(label, cond, detail=""):
 u32 = lambda a: e.r32(a) & 0xFFFFFFFF
 clut = lambda base=FG: [u32(base + 4 * i) for i in range(34)]
 stock = [u32(PAL + 4 * i) for i in range(34)]
+gclut = lambda base=FG: [u32(base + 4 * i) for i in range(34, 40)]      # OpenSynth's six groups, after stock's colours
+GROUPS = [0xFF2C58A0, 0xFF186E6E, 0xFF96541A, 0xFF48742A, 0xFF963434, 0xFF6A48A4]
 
 
 def store(values):
@@ -60,7 +62,7 @@ def present(layer=0):
 
 
 # ---- the hooks: stock's own code reaches ours
-for site, name in ((0x08041A44, "color_boot"), (0x0808B338, "color_present"), (0x0808B380, "color_present")):
+for site, name in ((0x08041A44, "color_boot"), (0x0808B338, "color_present"), (0x0808B380, "color_present"), (0x080B976E, "color_row")):
     h1, h2 = e.r16(site), e.r16(site + 2)
     s, j1, j2 = (h1 >> 10) & 1, (h2 >> 13) & 1, (h2 >> 11) & 1
     off = ((s << 24) | ((1 - (j1 ^ s)) << 23) | ((1 - (j2 ^ s)) << 22) | ((h1 & 0x3FF) << 12) | ((h2 & 0x7FF) << 1)) - (s << 25)
@@ -70,9 +72,10 @@ for site, name in ((0x08041A44, "color_boot"), (0x0808B338, "color_present"), (0
 e.w32(ST, 0x12345678), e.w32(ST + 4, 3)     # what the backup SRAM held before a restart
 e.w32(STORE + 4, 0), e.w32(STORE + 8, 0)
 e.call("color_boot", 0x24001FAC)
-check("boot: stock's CLUT load runs, last run's state is forgotten", clut() == stock and u32(ST) == 0xFA00 and u32(ST + 4) == 0)
+check("boot: stock's CLUT load runs, last run's state is forgotten", clut() == stock and u32(ST) == 0xFFFFFFFF and u32(ST + 4) == 0)
 p = present(1)
 check("an empty store (before the settings load): the frame goes out in the stock colours, same arguments", p == [(0x24050000, 1, stock)])
+check("... and the first frame has put the six group colours after them, in both CLUTs", gclut() == GROUPS and gclut(BG) == GROUPS and u32(FG + 160) == 0, list(map(hex, gclut())))
 store([])
 check("a store without our settings: stock colours too (not black and white)", present()[0][2] == stock)
 settings()
@@ -118,6 +121,7 @@ settings(300, 800, 600, 100)
 want = [cmap(c) for c in stock]
 p = present()
 check("a change: both CLUTs hold all 34 mapped colours before the same frame goes out", p[0][2] == want and clut(BG) == want and want != stock)
+check("... and the group colours, changed the same way", gclut() == [cmap(c) for c in GROUPS] == gclut(BG) and gclut() != GROUPS)
 check("colour 0 (see-through) stays 0", want[0] == 0)
 e.w32(FG + 4, 0xDEAD)
 present()
@@ -200,5 +204,39 @@ check("registered as percentages, each with its own name in settings.tml", mine 
       (0x1AB, 8, "Tint:", 0, 1000, "uitint"), (0x1AC, 8, "Tint Hue:", 0, 1000, "uitinthue")], mine)
 fw = open("firmware/BLACKBOX-3.1.9.bin", "rb").read()
 check("... names stock does not use", not any(b"\0" + x[5].encode() + b"\0" in fw for x in mine))
+
+# ---- the settings rows (stock's own draw, FUN_080b9710): OpenSynth's groups
+ROW, CTX, CLIP = 0x24064000, 0x24065000, 0x24065100
+fills = []
+e.uc.mem_write(CTX, struct.pack("<BBHI", 1, 1, 0, 0x24066000))
+e.uc.mem_write(CLIP, struct.pack("<4i", 0, 0, 320, 240))
+e.stub(0x0808EA22, lambda: fills.append((struct.unpack("<4i", e.uc.mem_read(e.arg(0), 16)), e.arg(1) & 255, e.arg(2))))
+
+
+def row(pid, selected=0, squares=0):
+    """A row as the constructor leaves it (background colour 1), at 90, no children: what its draw fills."""
+    e.uc.mem_write(ROW, bytes(0x328))
+    e.uc.mem_write(ROW + 4, struct.pack("<4i", 0, 90, 320, 28))
+    e.uc.mem_write(ROW + 0x31A, bytes([selected, squares, 1]))
+    e.uc.mem_write(ROW + 0x324, struct.pack("<HBB", pid, 4, 1))
+    fills.clear()
+    e.call(0x080B9710, ROW, CTX, CLIP)
+    return list(fills)
+
+
+BAR = (0, 90, 320, 28)
+check("the 24 controls: six colours, four rows each", [row(0x1DB + i) for i in range(24)] == [[(BAR, 34 + i // 4, 0x24066000)] for i in range(24)], [row(0x1DB + i) for i in range(24)])
+check("every other row keeps stock's grey", all(row(i) == [(BAR, 1, 0x24066000)] for i in range(0x1F4) if not 0x1DB <= i < 0x1F3))
+check("the selected row stays pink", row(0x1DB, 1) == [(BAR, 4, 0x24066000)] == row(0x1DB + 23, 1))
+check("a row with mod squares still draws its three", len(row(0x1DB, 0, 1)) == 4 and [f[1] for f in fills] == [34, 2, 2, 2], fills)
+
+
+def contrast(c):
+    y = sum(k * ((v / 12.92) if v <= .04045 else ((v + .055) / 1.055) ** 2.4) for k, v in zip((.2126, .7152, .0722), ((c >> s & 255) / 255 for s in (16, 8, 0))))
+    return 1.05 / (y + .05)
+
+
+check("white text on each group colour: at least 4.5 to 1", all(contrast(c) >= 4.5 for c in GROUPS), [round(contrast(c), 1) for c in GROUPS])
+check("the six differ at the display's 5 bits a channel, from each other and from the grey", len({tuple(c >> s + 3 & 31 for s in (16, 8, 0)) for c in GROUPS + [stock[1]]}) == 7)
 print(f"\n{fails} failure(s)")
 sys.exit(1 if fails else 0)

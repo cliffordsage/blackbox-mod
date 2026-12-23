@@ -3,6 +3,9 @@
 #include <stdint.h>
 /* Interface colours (src/color.c). */
 #define COLOR_STOCK 0x0000fa00u          /* hue 0, saturation 100 %, no tint: the colours as they are */
+#define COLOR_NONE  0xffffffffu          /* no settings give this key: the CLUT is to be written */
+#define OS1_ID0     0x1dbu               /* OpenSynth's 24 controls (lira_pad.c P0, octls), in groups of four */
+#define OS1_GROUPS  6
 struct color_state {
     uint32_t key;                        /* the settings the CLUT's stock colours were made with */
     uint32_t theme;                      /* the machine page whose colours are in the CLUT (looper_page.c clut_write), 0 = the stock screens' */
