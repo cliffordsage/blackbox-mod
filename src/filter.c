@@ -673,3 +673,11 @@ void read_hq(float rate, const float *src, int n_src, int pos, int *newpos, floa
     else
         fw_kernel_hq(rate, src, n_src, pos, newpos, frac, dst, n);
 }
+
+/* The ids whose knobs show the three mod squares (and take a mod assignment): the stock list (0x080f12bc, 28 ids), then OpenSynth's
+   MOD page (0x1db + Cutoff 9, Resonance 10, Env Amount 11, Osc Mix 4, PW/Color 7, FM 5, Drive 18, Osc2 Pitch 2). In bank 1: the pad
+   page reads it whether bank 2 is paired or not. (A LIRA pad shares the ids: its knobs of these get squares that do nothing.) */
+__attribute__((used)) const uint16_t mod_ids[36] = {
+    0x4, 0x62, 0x5c, 0x8f, 0x90, 0x91, 0x92, 0x4e, 0xa2, 0xc8, 0x11, 0x33, 0x32, 0x38, 0x37, 0x3a, 0x5d, 0xb, 0x9, 0xa, 0x3c, 0x3e, 0x40,
+    0x32, 0x33, 0x38, 0x37, 0x3a,
+    0x1db + 9, 0x1db + 10, 0x1db + 11, 0x1db + 4, 0x1db + 7, 0x1db + 5, 0x1db + 18, 0x1db + 2};

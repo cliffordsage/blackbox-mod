@@ -1,5 +1,6 @@
 """LIRA-8 on Sample pads: Fidelity "LIRA" (see src/lira_pad.c, src/lira.c). Apply with `filter` and `cave`."""
 import os
+import struct
 
 from thumb import ROOT, bl, bw, symbols
 
@@ -17,6 +18,11 @@ def entry(at, name):
     """Replace a stock function's first four bytes with B.W to ours (a whole-function replacement)."""
     o = at - 0x08040000
     return (at, STOCK[o:o + 4], bw(at, sym[name]))
+
+
+def word(at, old, name):
+    """A literal word that held `old` points at our symbol instead."""
+    return (at, struct.pack("<I", old), struct.pack("<I", sym[name] & ~1))
 
 
 PAGES = 0x08098D40       # a cell's settings page -> list (app, cell, list, page)
@@ -52,4 +58,10 @@ PATCHES = [
     hook(0x080B8844, 0x080B8724, "lira_tabs"),
     hook(0x080B8BCC, 0x080B8724, "lira_tabs"),     # (the page refresh picks the bar again)
     hook(0x0805A138, 0x08056810, "os1_route"),
+    # ... and the knobs that get mod squares: the pad page's list of modulatable ids (stock: 28 at 0x080f12bc) -> mod_ids (filter.c, bank 1), 36
+    word(0x080B8BF8, 0x080F12BC, "mod_ids"),       # the knob view's and the grid's squares (0x080b892c: FUN_080a8598 / FUN_080b99bc)
+    word(0x080B8924, 0x080F12BC, "mod_ids"),       # the selected knob takes a mod assignment (0x080b8898)
+    (0x080B896A, bytes.fromhex("1c22"), bytes.fromhex("2422")),    # movs r2, #28 -> #36
+    (0x080B8980, bytes.fromhex("1c22"), bytes.fromhex("2422")),
+    (0x080B88D6, bytes.fromhex("03f13801"), bytes.fromhex("03f14801")),   # add.w r1, r3, #56 -> #72 (the end of the list, bytes)
 ]

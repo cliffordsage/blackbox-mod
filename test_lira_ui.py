@@ -159,6 +159,26 @@ make_pad(mode=3, fidelity=0)
 tabs.clear(); labels.clear()
 e.call("lira_tabs", UI, 1)
 check("a Granular pad's bar 1 is named Gran again", tabs == [1] and labels == [(UI + 0x10138 + 0xA0 * 3 + 0x3C0, "Gran")], f"{tabs} {labels}")
+# the squares: the pad page shows them on the knobs whose id is in its list (FUN_080a8598, the real one), now mod_ids (36)
+lit = e.r32(0x080B8BF8) & 0xFFFFFFFF
+mod_list = [e.r16(lit + 2 * k) for k in range(36)]
+check("the pad page's modulatable-id list is ours (both literals), 36 long, the stock 28 first, then the MOD page",
+      lit == e.sym["mod_ids"] & ~1 and e.r32(0x080B8924) & 0xFFFFFFFF == lit and mod_list[:28] == [e.r16(0x080F12BC + 2 * k) for k in range(28)]
+      and mod_list[28:] == MODPAGE and e.r16(0x080B896A) == 0x2224 and e.r16(0x080B8980) == 0x2224 and e.r32(0x080B88D6) == 0x0148F103)
+VIEW, VT = 0x24110000, 0x24070000
+shown = []
+e.uc.mem_write(VT, b"\0" * 0x40)
+e.w32(VT + 0x2C, 0x24070101)
+e.stub(0x24070100, fn=lambda: shown.append((e.arg(0) - VIEW - 0x2A80) // 0xDC))
+for k in range(8):
+    e.uc.mem_write(VIEW + 0xD4 + 0x3D0 * k, struct.pack("<H", MODPAGE[k]))
+    e.uc.mem_write(VIEW + 0x70 + 0x3D0 * k, b"\0")
+    e.w32(VIEW + 0x2A80 + 0xDC * k, VT)
+e.call(0x080A8598, VIEW, lit, 36)
+check("the MOD page's 8 knobs each show their squares", sorted(shown) == list(range(8)), str(shown))
+shown.clear()
+e.call(0x080A8598, VIEW, 0x080F12BC, 28)
+check("(with the stock list they would not)", shown == [], str(shown))
 make_pad(mode=0, fidelity=INTERP_OS1)
 make_pad(mode=0, fidelity=0)
 e.call(SET, REC, 0x8E, 0)
