@@ -177,7 +177,7 @@ def build(k):
 
 r = build(4)
 check("page 5 builds: our four settings and their values", r[0] == 1 and r[1] == list(IDS) and r[2] == [250, 1000, 0, 0], r)
-check("five tabs: Main, Rec, MIDI, Clock, Colour", r[3] == 5 and r[4][:5] == ["Main", "Rec", "MIDI", "Clock", "Colour"], r[3:])
+check("five tabs: Main, Rec, MIDI, Clock, Col", r[3] == 5 and r[4][:5] == ["Main", "Rec", "MIDI", "Clock", "Col"], r[3:])
 check("the other four pages build as before, with the same five tabs", all(build(k)[0] == 1 and build(k)[3] == 5 and build(k)[1] for k in range(4)))
 check("page 6 is still refused", build(5)[0] == 0)
 added = []

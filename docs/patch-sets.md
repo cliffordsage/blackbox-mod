@@ -21,7 +21,7 @@ Order: the table order is the order `patch.py` takes and the web patcher applies
 | `od` | core | `comp` | 2 | 8 | Saturation |
 | `comp` | core | - | 5 | 40 | Master compressor models + registers the Tools settings |
 | `tools` | tools | `comp` | 2 | 14 | Tools settings: Mono Input, ELIRA-8 / SMPLER Out, Machine Filters, Clock Out 2, Clock Level |
-| `color` | tools | `comp` | 8 | 32 | Interface colours: a Colour tab in Tools (Hue, Saturation, Tint, Tint Hue); OpenSynth's control groups in colours |
+| `color` | tools | `comp` | 8 | 32 | Interface colours: a Col tab in Tools (Hue, Saturation, Tint, Tint Hue); OpenSynth's control groups in colours |
 | `seqfix` | core | - | 10 | 40 | Sequencer: note just ahead of the playhead plays |
 | `savexml` | core | - | 5 | 20 | Save / Save As / Pack written by streaming (stock ran out of memory on big projects and restarted) |
 | `fx2` | core | - | 4 | 16 | Reverb Type (Plate / Room) |
@@ -85,7 +85,7 @@ Pick any parts; the page leaves out whatever is not picked. All the pages are ta
 | add-on | sets |
 |---|---|
 | Tools settings (`tools`) | `tools` |
-| Interface colours (Tools: Colour tab) (`color`) | `color` |
+| Interface colours (Tools: Col tab) (`color`) | `color` |
 | Record ELIRA-8 / BLOOP 45000 / SMPLER onto a pad (`rec`) | `lirarec` |
 | MIDI clock monitor (`clkmon`) | `looper`, `clkmon` |
 | Screen recorder (`screenrec`) | `tools`, `looper`, `screenrec` |

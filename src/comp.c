@@ -104,7 +104,7 @@ void comp_defaults(void *store, int param, int value)
         fw_store_add(store, T_FIRST + i, def[i]);
 }
 
-const char color_tab[] = "Colour";                                   /* the Tools tab of patches/color.py */
+const char color_tab[] = "Col";                                      /* the Tools tab of patches/color.py */
 
 /* Pad Overdrive is now a different circuit (od.c): its label on the pad page. */
 const char od_label[] = "Saturation:";

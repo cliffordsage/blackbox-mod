@@ -6,7 +6,7 @@
  * (FUN_080418c8, for both layers). So the whole interface is recoloured by rewriting those 34 words: nothing is computed per pixel, and nothing at all
  * while the settings stay as they are.
  *
- * Tools gets a fifth tab, "Colour" (patches/color.py; the stock view has six tab buttons and shows as many as have a name):
+ * Tools gets a fifth tab, "Col" (patches/color.py; the stock view has six tab buttons and shows as many as have a name):
  *   Hue         turns every colour round the colour wheel (100 % = all the way round)
  *   Saturation  100 % = as drawn, 0 % = black and white
  *   Tint        pulls the greys (most of the interface) towards one colour; coloured things keep part of their own
