@@ -43,8 +43,9 @@ land = {k: "ok" if 0x14 + 4 * k + 4 <= 0x44 else "tab count / names" for k in ra
 check("the stock builder's structure: entries 0..11 are safe, 12 and up overwrite the tab count and names", all(land[k] == "ok" for k in range(12)) and all(land[k] != "ok" for k in range(12, 16)), land)
 # the tab names table (0x080eee80: Main, Rec, MIDI, Clock, then two empty) is untouched: four buttons
 tabs = [e.cstr(e.r32(0x080EEE80 + 4 * i)) for i in range(6)]
-check("the bottom row: four tabs Main, Rec, MIDI, Clock, then two empty names (so the tab count is 4)", tabs == ["Main", "Rec", "MIDI", "Clock", "", ""], tabs)
-check("the next page slots are untouched (MIDI and the slot after the clock page)", page(0x080EEE38) == [])
+COLOUR = page(0x080EEE38) == [0x1A9, 0x1AA, 0x1AB, 0x1AC]              # an image with patches/color.py has a fifth tab (test_color.py)
+check("the bottom row: Main, Rec, MIDI, Clock (and Colour with that set), then empty names", tabs == ["Main", "Rec", "MIDI", "Clock", "Colour" if COLOUR else "", ""], tabs)
+check("the page slot after the clock page is empty, or the Colour tab's four", COLOUR or page(0x080EEE38) == [])
 
 # ids 0x1a0..0x1a5 are not registered by the stock firmware
 stock = open("firmware/BLACKBOX-3.1.9.bin", "rb").read()

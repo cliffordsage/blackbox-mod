@@ -45,7 +45,7 @@ static inline volatile uint32_t *b2_itcm(uint32_t a)    /* (ITCM is near address
 #define B2_FILE_NONE 0x20u
 #define B2_FILE_WRONG 0x30u
 
-/* backup SRAM: 0x38800394..0x388003f0 is free (od.c uses to 0x384, crash.c 0x390, crash.c's frozen shares from 0x3f0) */
+/* backup SRAM: 0x38800394..0x388003f0 is free but for euc.c (0x3a0, 8 bytes), the words below and color.h (0x3d8, 8 bytes) (od.c uses to 0x384, crash.c 0x390, crash.c's frozen shares from 0x3f0) */
 #define B2_MARK          ((volatile uint32_t *)0x388003c8u)
 #define B2_TRIES_ID      ((volatile uint32_t *)0x388003ccu)
 #define B2_TRIES_N       ((volatile uint32_t *)0x388003d0u)
