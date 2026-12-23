@@ -127,9 +127,39 @@ got = {p: ids(p) for p in range(5)}
 print("OpenSynth pages:", {p: [hex(x) for x in v] for p, v in got.items()})
 check("OpenSynth: the Main page is the stock one (Level, Pitch, ADSR: the pad's envelope is the amp envelope)", got[0] == stock[0])
 check("OpenSynth: the POS page lists all 24 controls in order (OSC, FILTER, MOD)", got[1] == [P0 + i for i in range(24)])
-check("OpenSynth: the LFO page is the pad's own again, and page 4 stays stock", got[2] == stock[2] and got[3] == stock[3])
+check("OpenSynth: the LFO page is the pad's own again", got[2] == stock[2])
 check("OpenSynth: page 5 is the stock one", got[4] == stock[4])
 check("OpenSynth: a page lists the pool's values (Cutoff 81/127)", dict(pages(1))[P0 + 9] == 638)
+# the MOD page (index 3, the Gran tab): the 8 controls that take mod routes, and the squares the store's routes give them
+ROUTES = 0x24063800
+rt = [(500, 4, P0 + 9, 1), (-300, 0x1A, P0 + 2, 0), (1000, 0xD, P0 + 0, 0), (200, 0x19, 0x11, 2)]
+e.uc.mem_write(ROUTES, b"".join(struct.pack("<iHHhH", *r, 0) for r in rt))
+e.w32(REC + 0x10, ROUTES)
+e.uc.mem_write(REC + 0x14, struct.pack("<H", len(rt)))
+MODPAGE = [P0 + i for i in (9, 10, 11, 4, 7, 5, 18, 2)]
+check("OpenSynth: the MOD page lists Cutoff, Resonance, Env Amount, Osc Mix, PW/Color, FM, Drive, Osc2 Pitch", ids(3) == MODPAGE, str([hex(x) for x in ids(3)]))
+slots = lambda i: [e.r16(LIST + 12 * i + 6 + 2 * k) for k in range(3)]
+check("OpenSynth: the MOD page's squares show the store's routes (Cutoff square 2 = LFO, Osc2 Pitch square 1 = mod wheel)",
+      slots(0) == [0, 4, 0] and slots(7) == [0x1A, 0, 0] and all(slots(i) == [0, 0, 0] for i in range(1, 7)), str([slots(i) for i in range(8)]))
+e.uc.mem_write(REC + 0x14, struct.pack("<H", 0))
+# the tab bar: an OpenSynth pad gets bar 1 (with the fourth tab) and the tab is named "Mod"
+UI = 0x24100000
+e.uc.mem_map(UI, 0x20000)
+tabs, labels = [], []
+e.stub(0x080B8724, fn=lambda: tabs.append(e.arg(1)))
+e.stub(0x080A3DEC, fn=lambda: labels.append((e.arg(0), e.cstr(e.arg(1)))))
+e.uc.mem_write(UI + 0xD810, struct.pack("<IH", 0, (ROW << 4) | COL))
+e.call("lira_tabs", UI, 0)
+check("OpenSynth: the pad page shows tab bar 1 with its fourth tab named Mod", tabs == [1] and labels == [(UI + 0x10138 + 0xA0 * 3 + 0x3C0, "Mod")], f"{tabs} {labels}")
+make_pad(mode=0, fidelity=0)
+tabs.clear(); labels.clear()
+e.call("lira_tabs", UI, 0)
+check("a Sample pad keeps the stock tab bar", tabs == [0] and labels == [], f"{tabs} {labels}")
+make_pad(mode=3, fidelity=0)
+tabs.clear(); labels.clear()
+e.call("lira_tabs", UI, 1)
+check("a Granular pad's bar 1 is named Gran again", tabs == [1] and labels == [(UI + 0x10138 + 0xA0 * 3 + 0x3C0, "Gran")], f"{tabs} {labels}")
+make_pad(mode=0, fidelity=INTERP_OS1)
 make_pad(mode=0, fidelity=0)
 e.call(SET, REC, 0x8E, 0)
 e.call(SET, REC, 0xF1, INTERP_OS1)

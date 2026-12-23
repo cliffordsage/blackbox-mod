@@ -72,6 +72,17 @@ typedef int (*render_fn)(const uint8_t *pad, void *voice, void *out, void *src);
 #define fw_buf_chans     ((buf_chans_fn)FN(0x0804d944))
 #define fw_buf_frames    ((buf_int_fn)FN(0x0804d8e8))
 #define fw_render        ((render_fn)FN(0x08055bb8))         /* voice render: Level, ADSR, filter, mix out into src */
+typedef int (*route_iter_fn)(const void *store, int i, void *route);
+typedef void (*list_slot_fn)(void *list, unsigned param, int slot, unsigned source);
+typedef void (*route_add_fn)(uint8_t *pad, const uint8_t *msg);
+typedef void (*tabs_fn)(uint8_t *ui, int which);
+typedef void (*label_fn)(void *widget, const char *text);
+#define fw_route_iter    ((route_iter_fn)FN(0x08094a30))     /* a store's i-th mod route -> 12 bytes (depth, source, target, slot); 0 past the end */
+#define fw_list_slot     ((list_slot_fn)FN(0x080a50c6))      /* a page list entry's mod square `slot` shows `source` */
+#define fw_route_add     ((route_add_fn)FN(0x08056810))      /* the engine pad's "mod route" message */
+#define fw_tabs          ((tabs_fn)FN(0x080b8724))           /* the pad page's tab bar: 0 Main Pos LFO Conf, 1 with Gran, 2 ... */
+#define fw_label         ((label_fn)FN(0x080a3dec))          /* a widget's text */
+#define UI_APP           ((uint8_t *)0x24020088u)           /* the app object the pad page's builder is handed */
 
 void bkp_enable(void);                                 /* od.c */
 unsigned pad_param(const uint8_t *pad, unsigned param); /* filter.c: app setting of an engine pad */
@@ -561,27 +572,89 @@ void lira_register(void *table)
 
 extern const unsigned interp_lira;                      /* filter.c: the "LIRA" entry of the Fidelity list */
 
+/* A pad cell's settings store when the pad is a LIRA or OpenSynth pad (its Fidelity in *fid), else 0. */
+static uint8_t *synth_rec(uint8_t *app, uint8_t *cell, unsigned *fid)
+{
+    if (!cell)
+        return 0;
+    unsigned id = *(const uint16_t *)(cell + 4);
+    if (id == 0x40 || id == 0x41 || id == 0x42 || ((id >> 8) & 0x1f) != 0)
+        return 0;
+    uint8_t *rec = fw_pad_record(app, cell);
+    if (!rec)
+        return 0;
+    int (*cell_type)(void *) = **(int (***)(void *))rec;    /* vtable slot 0, as the page builder asks it */
+    int t = cell_type(rec);
+    if (t != CELL_PAD && t != CELL_PAD2)
+        return 0;
+    *fid = (unsigned)fw_setting(rec, 0xf1);
+    if (fw_setting(rec, P_MODE) != 0 || (*fid != interp_lira && *fid != interp_os1))
+        return 0;
+    return rec;
+}
+
+/* OpenSynth's MOD page (the Gran tab, index 3, shown for OpenSynth pads): the controls that take the pad's mod routes.
+   The page is drawn like Main and LFO (eight knobs with their three mod squares); the POS page is a grid, which has none. */
+static const uint8_t os1_modpage[OS1_NMOD] = {9, 10, 11, 4, 7, 5, 18, 2};   /* Cutoff, Resonance, Env Amount, Osc Mix, PW/Color, FM, Drive, Osc2 Pitch */
+static int8_t os1_modslot(unsigned ctl)                                     /* octls index -> OS1_M_*, -1 none */
+{
+    switch (ctl) {
+    case 2: return OS1_M_PITCH2;
+    case 4: return OS1_M_MIX;
+    case 5: return OS1_M_FM;
+    case 7: return OS1_M_PW;
+    case 9: return OS1_M_CUTOFF;
+    case 10: return OS1_M_RES;
+    case 11: return OS1_M_FAMT;
+    case 18: return OS1_M_DRIVE;
+    default: return -1;
+    }
+}
+
+/* The squares of the entries just listed: what the store's routes assign to them (the stock builder does this after its own list). */
+static void list_routes(void *list, const uint8_t *rec)
+{
+    struct { int32_t depth; uint16_t source, target; int16_t slot; uint16_t pad_; } r;
+    for (int i = 0; i < 64; i++) {
+        r.depth = 0; r.source = r.target = 0; r.slot = 0;
+        if (!fw_route_iter(rec, i, &r))
+            break;
+        if (r.target >= P0 && r.target < P0 + NOCTL && r.slot >= 0 && r.slot < 3)
+            fw_list_slot(list, r.target, r.slot, r.source);
+    }
+}
+
+/* Replaces the call that picks the pad page's tab bar: an OpenSynth pad gets the bar with the fourth tab, named "Mod". */
+void lira_tabs(uint8_t *ui, int which)
+{
+    unsigned fid = 0;
+    int os1 = synth_rec(UI_APP, ui + 0xd810, &fid) && fid == interp_os1;
+    if (os1)
+        which = 1;
+    fw_tabs(ui, which);
+    if (which == 1)                                        /* bar 1's fourth button: "Mod" here, the stock "Gran" on a Granular pad */
+        fw_label(ui + 0x10138 + 3 * 0xa0 + 1 * 0x3c0, os1 ? "Mod" : "Gran");
+}
+
 /* Replaces the six calls of the settings page builder: a LIRA pad's pages 2, 3 and 4 (index 1..3) list its controls. */
 int lira_pages(uint8_t *app, uint8_t *cell, void *list, int page)
 {
     int r = fw_pages(app, cell, list, page);
-    if (page < 0 || page > 3 || !cell)
+    if (page < 0 || page > 3)
         return r;
-    unsigned id = *(const uint16_t *)(cell + 4);
-    if (id == 0x40 || id == 0x41 || id == 0x42 || ((id >> 8) & 0x1f) != 0)
-        return r;
-    uint8_t *rec = fw_pad_record(app, cell);
+    unsigned fid = 0;
+    uint8_t *rec = synth_rec(app, cell, &fid);
     if (!rec)
         return r;
-    int (*cell_type)(void *) = **(int (***)(void *))rec;    /* vtable slot 0, as the page builder asks it */
-    int t = cell_type(rec);
-    if (t != CELL_PAD && t != CELL_PAD2)
-        return r;
-    unsigned fid = (unsigned)fw_setting(rec, 0xf1);
-    if (fw_setting(rec, P_MODE) != 0 || (fid != interp_lira && fid != interp_os1))
-        return r;
     int n = 8;
-    if (fid == interp_os1) {                 /* OpenSynth: Main, LFO and Config stay the pad's own (Level, Pitch, Pan, the pad's ADSR = the amp envelope;
+    if (fid == interp_os1) {
+        if (page == 3) {                     /* MOD: eight knobs with mod squares */
+            fw_list_clear(list);
+            for (int i = 0; i < OS1_NMOD; i++)
+                fw_list_add(list, P0 + os1_modpage[i], fw_setting(rec, P0 + os1_modpage[i]));
+            list_routes(list, rec);
+            return r;
+        }                 /* OpenSynth: Main, LFO and Config stay the pad's own (Level, Pitch, Pan, the pad's ADSR = the amp envelope;
                                                 the pad's LFO). The POS page (index 1) becomes the synth: all 24 controls, OSC, FILTER, MOD, 4 a group.
                                                 (v0.2 used the LFO page too: there the stock page logic reset the third control to 0 while a sequence ran.) */
         if (page != 1)
@@ -918,6 +991,93 @@ static struct os1_slot *os1_claim(struct pool *p, const uint8_t *pad, uint32_t n
     return fr;
 }
 
+/* ---- OpenSynth mod routes ----
+   The engine pad keeps up to 8 routes at +0x4ec (count +0x54c): depth (float), target id, source, square (0..2). The stock "mod route" message
+   (FUN_08056810) keeps a velocity / LFO route whatever its target, but drops a wheel / bend / MVOL / MPAN route for a target it does not know.
+   So routes to OpenSynth's ids are kept here, in the same table (the pad's reset empties it, and the app sends the routes again), and
+   os1_pad_voice reads them. The voice wiring that follows a change skips targets it does not know. */
+struct eroute { float depth; uint16_t target, source; uint8_t slot, pad_[3]; };
+#define EROUTES(pad) ((struct eroute *)((uint8_t *)(pad) + 0x4ec))
+#define EROUTE_N(pad) (*(int32_t *)((uint8_t *)(pad) + 0x54c))
+
+static int os1_source_ok(unsigned src)
+{
+    return src == 0xd || src == 4 || src == 0xe || src == 0x19 || src == 0x1a || src == 0x1c || src == 0x1d;
+}
+
+/* Replaces the call of the engine's mod route message handler. */
+void os1_route(uint8_t *pad, const uint8_t *msg)
+{
+    unsigned t = *(const uint16_t *)(msg + 0xc);
+    if (t < P0 || t >= P0 + NOCTL || os1_modslot(t - P0) < 0) {
+        fw_route_add(pad, msg);
+        return;
+    }
+    unsigned slot = msg[0x10], src = *(const uint16_t *)(msg + 0x14);
+    float depth = (float)*(const int16_t *)(msg + 0x16) / 1000.0f;
+    struct eroute *r = EROUTES(pad);
+    int n = EROUTE_N(pad), i;
+    if (n < 0 || n > 8)
+        return;
+    for (i = 0; i < n; i++)
+        if (r[i].target == t && r[i].slot == slot)
+            break;
+    if (!os1_source_ok(src)) {
+        if (i == n)
+            return;
+        for (; i + 1 < n; i++)
+            r[i] = r[i + 1];
+        r[n - 1].depth = 0.0f; r[n - 1].target = r[n - 1].source = 0; r[n - 1].slot = 0;
+        EROUTE_N(pad) = n - 1;
+    } else if (i < n) {
+        r[i].depth = depth;
+        r[i].source = (uint16_t)src;
+    } else if (n < 8) {
+        r[n].depth = depth; r[n].target = (uint16_t)t; r[n].source = (uint16_t)src; r[n].slot = (uint8_t)slot;
+        EROUTE_N(pad) = n + 1;
+    } else
+        return;
+    *(uint32_t *)(pad + 0x4e8) += 1;                       /* the routes changed: the voices look again */
+    pad[0x5b4] = 1;
+}
+
+/* A route source's value now: the voice's own (velocity, LFO), or the pad's (bend, mod wheel, MIDI volume, MIDI pan). */
+static float os1_source(const uint8_t *pad, const uint8_t *voice, unsigned src)
+{
+    const uint8_t *o;
+    switch (src) {
+    case 0xd: o = voice + 0x84; break;
+    case 4: o = voice + 0x520; break;
+    case 0xe: o = voice + 0x8c; break;
+    case 0x19: o = pad + 0x13c; break;
+    case 0x1a: o = pad + 0x124; break;
+    case 0x1c: o = pad + 0x12c; break;
+    case 0x1d: o = pad + 0x134; break;
+    default: return 0.0f;
+    }
+    float v = *(const float *)(o + 4);
+    return v > -2.0f && v < 2.0f ? v : 0.0f;                /* (NaN too) */
+}
+
+static void os1_mods(const uint8_t *pad, const void *voice, float *m)
+{
+    for (int k = 0; k < OS1_NMOD; k++)
+        m[k] = 0.0f;
+    int n = EROUTE_N(pad);
+    if (n <= 0 || n > 8 || !voice)
+        return;
+    const struct eroute *r = EROUTES(pad);
+    for (int i = 0; i < n; i++) {
+        unsigned t = r[i].target;
+        if (t < P0 || t >= P0 + NOCTL)
+            continue;
+        int k = os1_modslot(t - P0);
+        float d = r[i].depth;
+        if (k >= 0 && d > -1.01f && d < 1.01f)
+            m[k] += d * os1_source(pad, (const uint8_t *)voice, r[i].source);
+    }
+}
+
 /* For every voice of an OpenSynth pad: the engine voice that goes with it renders into the voice's buffer. */
 static void os1_pad_voice(const void *voice, void *buf, const uint8_t *pad)
 {
@@ -981,6 +1141,7 @@ static void os1_pad_voice(const void *voice, void *buf, const uint8_t *pad)
     o->vrate[vi] = rate;
     for (int i = 0; i < n; i++)
         ch[0][i] = 0.0f;
+    os1_mods(pad, voice, o->s.v[vi].mod);
     os1_voice_run(&o->s, vi, ch[0], n);
     if (ch[1])
         for (int i = 0; i < n; i++)

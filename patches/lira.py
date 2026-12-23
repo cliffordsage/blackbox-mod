@@ -48,4 +48,7 @@ PATCHES = [
     hook(0x080BF4AE, PAGES, "lira_pages"),
     hook(0x080BF50E, PAGES, "lira_pages"),
     hook(0x080C523A, PAGES, "lira_pages"),
+    # OpenSynth modulation: the pad page's tab bar (an OpenSynth pad shows the fourth tab, "Mod"), and the engine's mod route message
+    hook(0x080B8844, 0x080B8724, "lira_tabs"),
+    hook(0x0805A138, 0x08056810, "os1_route"),
 ]

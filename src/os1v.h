@@ -46,6 +46,10 @@ typedef struct {               /* per-block values shared by all voices (os1_pre
   float bend;
 } os1_shared;
 
+/* Per-voice modulation (a Blackbox pad's mod routes: velocity, LFO, wheels), in fractions of each control's full range;
+   the caller sets them before os1_voice_run. All 0 = the patch as it is. */
+enum { OS1_M_PITCH2 = 0, OS1_M_MIX, OS1_M_FM, OS1_M_PW, OS1_M_CUTOFF, OS1_M_RES, OS1_M_FAMT, OS1_M_DRIVE, OS1_NMOD };
+
 typedef struct {
   float out, start, phase, sus, k_dec, k_rel, rate;
   uint8_t st;
@@ -64,6 +68,8 @@ typedef struct {
   float target, glide, vel, level, menv_t, menv_v, lfo_ph[2], lfo_rc[2], lfo_rn[2];
   int note, held;
   uint32_t age, rng;
+  float mod[OS1_NMOD];          /* see OS1_M_*: set by the caller */
+  float res_v, mix_v, sat_v;    /* this voice's resonance, osc mix, drive (the shared values + mod), for voice_audio */
   os1_env aenv, fenv;
 } os1_voice;
 

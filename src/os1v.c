@@ -216,6 +216,7 @@ static void filter_reset(os1_voice *v) {
 /* ---- control rate: everything but audio, once every OS1_CR samples ---- */
 static void voice_control(os1_synth *s, os1_voice *v, int offset) {
   const os1_shared *h = &s->sh;
+  const float *md = v->mod;
   v->glide += (v->target - v->glide) * h->glide_k;
   float lp2 = 0, lp12 = 0, lflt = 0, lamp = 1, lpw = 0, lfm = 0;
   for (int l = 0; l < 2; ++l) {
@@ -255,12 +256,12 @@ static void voice_control(os1_synth *s, os1_voice *v, int offset) {
   /* pitch */
   float vib = lp12 != 0.0f ? fexp2(lp12 / 12.0f) : 1.0f;
   float f1 = v->glide * h->pitch_ratio * vib;
-  float f2 = (h->kbd2 ? f1 : h->fixed_base * vib) * fexp2((h->semi2 + m2 + lp2) / 12.0f);
+  float f2 = (h->kbd2 ? f1 : h->fixed_base * vib) * fexp2((h->semi2 + m2 + lp2 + md[OS1_M_PITCH2] * 48.0f) / 12.0f);
   const float isr = 1.0f / OS1_SR;
   v->dt1 = f1 * isr; v->dt2 = f2 * isr; v->dts = f1 * h->sub_mul * isr;
   v->idt1 = 1.0f / v->dt1; v->idt2 = 1.0f / v->dt2;
   /* pulse width / colour */
-  float pm = mpw + lpw, pw = h->pw;
+  float pm = mpw + lpw, pw = clampf(h->pw + md[OS1_M_PW] * 0.9f, 0.05f, 0.95f);
   pw = pm > 0.0f ? pw + pm * (0.95f - pw) : pw + pm * (pw - 0.05f);
   pw = clampf(pw, 0.05f, 0.95f);
   v->pw = pw;
@@ -268,7 +269,7 @@ static void voice_control(os1_synth *s, os1_voice *v, int offset) {
   v->isawpw = 2.0f / v->sawpw;
   float tp = clampf(pw, 0.01f, 0.99f);
   v->tri_a = tp; v->tri_b = 2.0f / tp; v->g1 = 2.0f / (1.0f - tp);
-  float fm = h->fm + mfm + lfm;
+  float fm = h->fm + mfm + lfm + md[OS1_M_FM];
   v->fm = fm > 0.0f ? fpow(fm, 1.2f) * 9.5f : 0.0f;
   /* filter */
   float fenv = env_step(&v->fenv, h->f_att, h->f_dec, h->f_sus, h->f_rel);
@@ -276,11 +277,18 @@ static void voice_control(os1_synth *s, os1_voice *v, int offset) {
   int vnote = 48 + (int)ffloor(12.0f * flog2((v->glide > 10.0f ? v->glide : 10.0f) / 130.81278f) + h->bend + 0.5f);
   float idx = clampf(h->cutoff * (1023.0f / 127.0f), 0.0f, 1023.0f);
   if (h->track > 0.5f) idx += (float)(vnote - 48) * (h->track / 64.0f) * 8.483383f;
-  idx = clampf(idx + fenv * ((h->famt_raw - 64.0f) / 63.0f) * 1023.0f, 0.0f, 1023.0f);
+  idx += md[OS1_M_CUTOFF] * 1023.0f;
+  idx = clampf(idx + fenv * ((h->famt_raw - 64.0f) / 63.0f + md[OS1_M_FAMT] * (127.0f / 63.0f)) * 1023.0f, 0.0f, 1023.0f);
   idx = clampf(idx + lflt * 160.0f, 0.0f, 1023.0f);
   float fc = 15.0f * fexp2(idx * (10.058894f / 1024.0f));            /* the plug-in's 15 Hz .. 16 kHz table */
   fc = clampf(fc, 15.0f, OS1_SR * 0.48f);
-  filter_coeffs(v, h->ftype, fc, h->res);
+  v->res_v = md[OS1_M_RES] != 0.0f ? clampf(h->res + md[OS1_M_RES], 0.0f, 1.0f) : h->res;
+  v->mix_v = md[OS1_M_MIX] != 0.0f ? clampf(h->mix + md[OS1_M_MIX], 0.0f, 1.0f) : h->mix;
+  if (md[OS1_M_DRIVE] != 0.0f) {
+    float d = clampf(h->sat_k * (1.0f / 6.0f) + md[OS1_M_DRIVE], 0.0f, 1.0f);
+    v->sat_v = d > 0.01f / 127.0f ? d * 6.0f : 0.0f;
+  } else v->sat_v = h->sat_k;
+  filter_coeffs(v, h->ftype, fc, v->res_v);
   v->lim_gain = 1.1f / (1.1f + v->lim_env);
   /* amp: ramp to the new value over the next OS1_CR samples */
   float a = env_step(&v->aenv, h->a_att, h->a_dec, h->a_sus, h->a_rel) * h->gain * v->level * lamp;
@@ -291,8 +299,8 @@ static void voice_control(os1_synth *s, os1_voice *v, int offset) {
 static void voice_audio(const os1_shared *h, os1_voice *v, float *out, int m) {
   float ph1 = v->ph1, ph2 = v->ph2, phs = v->phs, amp = v->amp, lim = v->lim_env;
   const float dt1 = v->dt1, dt2 = v->dt2, dts = v->dts, idt1 = v->idt1, idt2 = v->idt2, fm = v->fm;
-  const float g = 1.0f / (1.0f + h->sub_gain), sg = h->sub_gain * g, m1 = 1.0f - h->mix, m2 = h->mix;
-  const float res = h->res, k = h->sat_k;
+  const float g = 1.0f / (1.0f + h->sub_gain), sg = h->sub_gain * g, m1 = 1.0f - v->mix_v, m2 = v->mix_v;
+  const float res = v->res_v, k = v->sat_v;
   const int sh1 = h->shape1, sh2 = h->shape2, ftype = h->ftype;
   for (int i = 0; i < m; ++i) {
     float s2 = 0.0f;

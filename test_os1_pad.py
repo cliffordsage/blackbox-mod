@@ -272,5 +272,69 @@ for b in range(60):
     lc, _ = voice(PADS[2], obj=OBJS[2])
 check("the third takes an engine once one has been idle", rms(lc) > 0.0, "rms %.4f" % rms(lc))
 
+# ---- modulation: the engine pad's mod route message keeps routes to OpenSynth's ids; the voices follow their sources ----
+MP, MV, MSG = 0x2406C000, 0x2406D000, 0x2406E000
+e.uc.mem_write(MP, b"\0" * 0x800)
+e.uc.mem_write(MV, b"\0" * 0x800)
+e.w32(MP + 0x18, 1 << 8 | 0)                       # the same app pad as PADS[0]
+stock_routes = []
+e.stub(0x08056810, lambda: stock_routes.append(e.r16(e.arg(1) + 0xC)))
+
+
+def route(target, slot, src, depth):
+    e.uc.mem_write(MSG, b"\0" * 0x20)
+    e.w32(MSG + 0xC, target)
+    e.w32(MSG + 0x10, slot)
+    e.uc.mem_write(MSG + 0x14, struct.pack("<Hh", src, depth))
+    e.call("os1_route", MP, MSG)
+
+
+def routes():
+    n = e.r32(MP + 0x54C)
+    return [struct.unpack("<fHHB", bytes(e.uc.mem_read(MP + 0x4EC + 12 * i, 9))) for i in range(n)]
+
+
+route(0x11, 0, 0x1A, 500)
+check("a route to a stock target goes to the stock handler", stock_routes == [0x11] and routes() == [])
+v0 = e.r32(MP + 0x4E8)
+route(P0 + 9, 1, 0x1A, 1000)
+check("a mod wheel route to Cutoff is kept in the pad's route table (depth 1, target, source, square)",
+      routes() == [(1.0, P0 + 9, 0x1A, 1)] and stock_routes == [0x11] and e.r32(MP + 0x4E8) == v0 + 1, str(routes()))
+route(P0 + 9, 1, 0x1A, -500)
+check("the same square again changes its depth", routes() == [(-0.5, P0 + 9, 0x1A, 1)], str(routes()))
+route(P0 + 10, 0, 0xD, 250)
+route(P0 + 9, 1, 0, 0)
+check("source none takes the route away, the others stay", routes() == [(0.25, P0 + 10, 0xD, 0)], str(routes()))
+route(P0 + 0, 0, 0x1A, 1000)
+check("a control that takes no mod (Osc1 Wave) goes to the stock handler", stock_routes == [0x11, P0 + 0], str(stock_routes))
+route(P0 + 10, 0, 0, 0)
+
+app_pad(0, extra={P0 + 9: 150, P0 + 11: 504})     # low cutoff, no filter envelope
+route(P0 + 9, 0, 0x1A, 1000)                       # mod wheel -> Cutoff, full depth
+
+
+def wheel(val, src_off=0x124, obj=MV):
+    e.uc.mem_write((MP if src_off < 0x400 else 0) + src_off + 4, struct.pack("<f", val))
+    now[0] += 3_000_000_000
+    out = []
+    for b in range(20):
+        l, _ = voice(MP, obj=obj)
+        out += l
+    return rms(out[-8 * N:])
+
+
+down, up = wheel(0.0), wheel(0.8)
+check("mod wheel -> Cutoff: the wheel up opens the filter", up > down * 1.4, "%.4f vs %.4f" % (down, up))
+route(P0 + 9, 0, 0, 0)
+route(P0 + 9, 0, 0xD, 1000)                        # velocity -> Cutoff: the voice's own
+e.uc.mem_write(MV + 0x84 + 4, struct.pack("<f", 0.0))
+soft = wheel(0.8)
+e.uc.mem_write(MV + 0x84 + 4, struct.pack("<f", 1.0))
+hard = wheel(0.8)
+check("velocity -> Cutoff: a harder note is brighter (the voice's velocity)", hard > soft * 1.4, "%.4f vs %.4f" % (soft, hard))
+route(P0 + 9, 0, 0, 0)
+check("no routes: no modulation (wheel ignored)", abs(wheel(0.0) - wheel(0.8)) < 1e-6)
+app_pad(0)
+
 print("fails:", fails)
 sys.exit(1 if fails else 0)
