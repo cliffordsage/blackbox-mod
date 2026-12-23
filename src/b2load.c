@@ -17,6 +17,7 @@
  * never erased, and from then on the claim is the answer. Anything else up there is left exactly as it is (B2_FOREIGN).
  */
 #include "b2.h"
+#include "crash.h"
 
 #define FN(addr) ((addr) | 1u)
 typedef int (*f_open_fn)(void *file, const char *path, unsigned mode);
@@ -51,6 +52,8 @@ static const char B2_NAME[] = "BBEXTRA.BIN";     /* 8.3, root of the card */
 #define SR_ECC      ((1u << 25) | (1u << 26))
 #define DCIMVAC     (*(volatile uint32_t *)0xe000ef5cu)
 #define ICIALLU     (*(volatile uint32_t *)0xe000ef50u)
+
+#define RCC_RSR     (*(volatile uint32_t *)0x580244d0u)
 
 #define SPINS_ERASE 400000000u   /* loop counts, not times: an erase measured 0.87 s on their unit */
 #define SPINS_WORD  20000000u
@@ -209,19 +212,30 @@ static int owned(void)
     return ok;
 }
 
+/* (b2.h struct b2_log) */
 /* Write the card file into bank 2. Only called with the pairing check saying "not paired". Nonzero when every step reported clean. */
+static void at_stage(uint32_t stage)
+{
+    bkp_put(&B2_LOG->stage, stage);
+}
+
 static int b2_program(void)
 {
     struct src s;
     uint32_t first[8], w[8];
     if (!src_open(&s))
         return 0;
+    at_stage(B2_AT_OWNED);
     int ok = src_word(&s, first) && header_ok(first) && owned() && flash_unlock();
+    if (ok)
+        at_stage(B2_AT_ERASE);
     uint32_t len = first[2];
     for (unsigned sector = 0; ok && sector * B2_SECTOR < len; sector++) {
         ok = flash_erase(sector);
         stamp();
     }
+    if (ok)
+        at_stage(B2_AT_WRITE);
     for (uint32_t at = 32u; ok && at < len; at += 32u) {
         ok = src_word(&s, w) && flash_word(at, w);
         if (!(at & 0x1fffu))
@@ -258,6 +272,64 @@ static void tries_set(unsigned n)
     bkp_put(B2_TRIES_N, n);
 }
 
+/* At the loader's go: what ended the last one, if it did not come to its end. */
+static void log_open(void)
+{
+    volatile struct b2_log *l = B2_LOG;
+    bkp_enable();
+    uint32_t stage = l->key == tries_key() ? l->stage : 0u, pc = 0;
+    if (l->key != tries_key()) {
+        bkp_put(&l->key, tries_key());
+        bkp_put(&l->died, 0);
+        bkp_put(&l->rsr, 0);
+        bkp_put(&l->fault, 0);
+        bkp_put(&l->pc, 0);
+    }
+    if (stage) {
+        bkp_put(&l->died, stage);
+        bkp_put(&l->rsr, RCC_RSR >> 16);
+        bkp_put(&l->fault, crash_last(&pc));
+        bkp_put(&l->pc, pc);
+    }
+    RCC_RSR |= 1u << 16;                                 /* RMVF: the next restart's flags start from 0 */
+    at_stage(B2_AT_FILE);
+}
+
+static char *hex(char *p, uint32_t v, int digits)
+{
+    while (digits--)
+        *p++ = "0123456789ABCDEF"[(v >> (4 * digits)) & 15u];
+    return p;
+}
+
+/* While bank 2 is not paired the version box shows these in turn. Each starts with its number and ends with '%' (cpu.c report() knows its own texts by that):
+ *   0 "1" tries, state (2 digits: B2_STATE), the stage it died at, the stage it stopped at without dying
+ *   1 "2" the fault's kind, the reset flags (4 digits)     2 "3" the fault's address without its 08 */
+int b2_report(int i, char *p)
+{
+    char *from = p;
+    if (b2_expect_sum != 0xffffffffu && !b2_gate() && (B2_STATE & B2_LOOKED)) {
+        volatile struct b2_log *l = B2_LOG;
+        if (i == 0) {
+            p = hex(p, 1u, 1);
+            p = hex(p, tries(), 1);
+            p = hex(p, B2_STATE, 2);
+            p = hex(p, l->died, 1);
+            p = hex(p, B2_STATE >> 8, 1);
+        } else if (i == 1) {
+            p = hex(p, 2u, 1);
+            p = hex(p, l->fault, 1);
+            p = hex(p, l->rsr, 4);
+        } else {
+            p = hex(p, 3u, 1);
+            p = hex(p, l->pc, 6);
+        }
+        *p++ = '%';
+    }
+    *p = 0;
+    return (int)(p - from);
+}
+
 static void restart(void)                                /* bank 2 reads good now: start again from the top, so the machines boot with their code in place */
 {
     __asm__ volatile("dsb");
@@ -273,7 +345,9 @@ void b2_load_poll(void)
     if ((B2_STATE & B2_LOOKED) || CARD_FOUND != 1u)
         return;
     int live = b2_gate();
-    B2_STATE |= B2_LOOKED;
+    B2_STATE |= B2_LOOKED | B2_BUSY;
+    if (!live)
+        log_open();
     unsigned verdict = file_verdict();
     B2_STATE |= verdict;
     if (live) {
@@ -284,10 +358,19 @@ void b2_load_poll(void)
         unsigned n = tries();
         if (n < B2_MAX_TRIES) {
             tries_set(n + 1u);   /* before the write, so one that kills the boot still counts */
-            if (b2_program() && b2_rescan()) {
-                tries_set(0);
-                restart();
+            if (b2_program()) {
+                at_stage(B2_AT_SCAN);
+                if (b2_rescan()) {
+                    tries_set(0);
+                    at_stage(0);
+                    restart();
+                }
             }
         }
     }
+    if (!live) {                 /* it came to its end: where it stopped goes to the report, and is no death at the next boot */
+        B2_STATE |= B2_LOG->stage << 8;
+        at_stage(0);
+    }
+    B2_STATE &= ~B2_BUSY;
 }

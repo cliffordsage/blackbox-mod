@@ -49,7 +49,6 @@ static const uint32_t group_col[OS1_GROUPS] = {
     0xff6a48a4,     /* LFO: purple */
 };
 
-void bkp_enable(void);
 uint32_t crash_irq_off(void);
 void crash_irq_on(uint32_t pm);
 
@@ -120,11 +119,10 @@ uint32_t color_map(uint32_t argb)
 }
 
 /* Replaces stock's CLUT load at boot (bl @0x08041a44): the CLUT holds the stock colours now, but not the groups', so the first frame writes it whatever the
- * settings. (The backup SRAM outlives a restart, the CLUT does not.) */
+ * settings. (The ITCM outlives a restart, the CLUT does not.) */
 void color_boot(void *display)
 {
     fw_clut_init(display);
-    bkp_enable();
     COLOR_ST->key = COLOR_NONE;
     COLOR_ST->theme = 0;
 }
@@ -133,6 +131,10 @@ void color_boot(void *display)
  * The drawing waits for its own DMA2D transfers, so the DMA2D is idle here; if it is not, the next frame does it. */
 void color_present(void *fb, int layer)
 {
+    if (B2_STATE & B2_BUSY) {                                /* the card loader is writing flash bank 2: nothing but stock here until it is done */
+        fw_present(fb, layer);
+        return;
+    }
     uint32_t key = settings();
     if (key != COLOR_ST->key && !COLOR_ST->theme) {
         uint32_t v[PAL_N + OS1_GROUPS];

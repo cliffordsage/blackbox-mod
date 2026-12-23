@@ -40,18 +40,29 @@ static inline volatile uint32_t *b2_itcm(uint32_t a)    /* (ITCM is near address
 /* state bits (ITCM 0x104) */
 #define B2_STATE     (*b2_itcm(0x104u))
 #define B2_LOOKED    0x01u       /* the card loader has had its one go this boot */
+#define B2_BUSY      0x04u       /* the card loader is at work */
 #define B2_FOREIGN   0x02u       /* bank 2 holds something that is neither blank nor the mod's: the loader left it alone */
 #define B2_FILE_OK   0x10u       /* the card has this image's own payload, whole */
 #define B2_FILE_NONE 0x20u
 #define B2_FILE_WRONG 0x30u
 
-/* backup SRAM: 0x38800394..0x388003f0 is free but for euc.c (0x3a0, 8 bytes), the words below and color.h (0x3d8, 8 bytes) (od.c uses to 0x384, crash.c 0x390, crash.c's frozen shares from 0x3f0) */
+/* backup SRAM: 0x38800394..0x388003f0 is free but for euc.c (0x3a0, 8 bytes), the words below (od.c uses to 0x384, crash.c 0x390, crash.c's frozen shares from 0x3f0) */
 #define B2_MARK          ((volatile uint32_t *)0x388003c8u)
 #define B2_TRIES_ID      ((volatile uint32_t *)0x388003ccu)
 #define B2_TRIES_N       ((volatile uint32_t *)0x388003d0u)
+/* What became of the loader's last go (b2load.c), for a unit where the machines stay hidden: the version box shows it while bank 2 is unpaired (b2_report, cpu.c). */
+struct b2_log {
+    uint32_t key;                /* tries_key(): which payload it is about */
+    uint32_t stage;              /* B2_AT_*: where the loader is; still set at the next boot = it ended there */
+    uint32_t died;               /* ... and that is kept here (0: it never died) */
+    uint32_t rsr;                /* the reset flags (RCC_RSR) of the restart that ended it */
+    uint32_t fault, pc;          /* the crash record's kind (crash.c: 1 hard .. 4 usage, 5 out of memory, 0 none) and address */
+};
+#define B2_LOG           ((volatile struct b2_log *)0x388003a8u)
+enum { B2_AT_FILE = 1, B2_AT_OWNED, B2_AT_ERASE, B2_AT_WRITE, B2_AT_SCAN };
 #define B2_MARK_SCANNING 0x4e435332u         /* "2SCN": the pairing scan is reading bank 2; still set at boot = it never came back (a bad flash word) */
 #define B2_MARK_CLAIMING 0x4d4c4332u         /* "2CLM": the loader is looking the bank over, same idea */
-#define B2_MAX_TRIES     2u
+#define B2_MAX_TRIES     4u
 
 void bkp_enable(void);           /* od.c */
 static inline void bkp_put(volatile uint32_t *at, uint32_t value)
@@ -66,6 +77,7 @@ extern const volatile uint32_t b2_expect_sum;   /* b2.c: the sum of the payload 
 int b2_gate(void);               /* 1 = bank 2 is this image's payload, read clean: its code may run. Decides on the first call. */
 void b2_boot(void);              /* cpu_boot: forget last boot's verdict */
 int b2_rescan(void);             /* the loader has rewritten bank 2: decide again; 1 = paired */
+int b2_report(int i, char *p);   /* b2load.c: screen i (0..2) of the loader's report, at most 8 characters, "" when bank 2 is paired */
 void b2_load_poll(void);         /* b2load.c, from the disk task's loop */
 
 #endif

@@ -26,4 +26,5 @@ uint32_t crash_irq_off(void);                  /* interrupts off: the old PRIMAS
 void crash_irq_on(uint32_t v);                 /* ... and back */
 int crash_pending(void);                        /* a record of a restart not looked at yet */
 
+unsigned crash_last(uint32_t *pc);       /* a fault nobody has looked at yet (the machines' boot does): its kind and address, 0 none */
 #endif

@@ -234,6 +234,9 @@ static void compose(char *buf)
     char *p = buf;
     if (!cpu_long_label) {               /* short: the long readout did not fit the Tools screen's boxes and showed garbage (n8). The tag and the load
                                             ("34/71%", average / worst block of the last second) take turns in the tag's own box, ~4.5 s each (bit 31 of the cycle counter) */
+        unsigned turn = DWT_CYCCNT >> 30;      /* ~2.2 s each */
+        if (turn && b2_report((int)turn - 1, p))      /* the machines are hidden: why (b2load.c) */
+            return;
         if (M->magic == MAGIC && M->status == STATUS_OK && (DWT_CYCCNT & 0x80000000u)) {
             p = put_uint(p, (M->avg_shown + 5u) / 10u);
             *p++ = '/';

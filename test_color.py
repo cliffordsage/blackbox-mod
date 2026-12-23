@@ -13,7 +13,7 @@ IMG = "out/solo+comp+color+cave/BLACKBOX.bin"
 e = Emu(IMG, "out/cave.elf")
 STORE, ARR, HEAP = 0x24028D18, 0x24070000, 0x24060000
 FG, BG, PAL = 0x52001400, 0x52001800, 0x080F1D80
-ST = 0x388003D8
+ST, B2_STATE = 0x110, 0x104          # color.h COLOR_ST, b2.h B2_STATE (ITCM)
 IDS = (0x1A9, 0x1AA, 0x1AB, 0x1AC)
 e.uc.mem_map(0x38800000, 0x1000)
 e.uc.mem_map(0x58024000, 0x1000)          # RCC / PWR (bkp_enable)
@@ -69,10 +69,10 @@ for site, name in ((0x08041A44, "color_boot"), (0x0808B338, "color_present"), (0
     check(f"the call at {site:#x} goes to {name}", site + 4 + off == e.sym[name] & ~1, hex(site + 4 + off))
 
 # ---- boot, defaults, nothing in the store
-e.w32(ST, 0x12345678), e.w32(ST + 4, 3)     # what the backup SRAM held before a restart
+e.w32(ST, 0x12345678), e.w32(ST + 4, 3)     # what the ITCM held before a restart
 e.w32(STORE + 4, 0), e.w32(STORE + 8, 0)
 e.call("color_boot", 0x24001FAC)
-check("boot: stock's CLUT load runs, last run's state is forgotten", clut() == stock and u32(ST) == 0xFFFFFFFF and u32(ST + 4) == 0)
+check("boot: stock's CLUT load runs, last boot's state is forgotten", clut() == stock and u32(ST) == 0xFFFFFFFF and u32(ST + 4) == 0)
 p = present(1)
 check("an empty store (before the settings load): the frame goes out in the stock colours, same arguments", p == [(0x24050000, 1, stock)])
 check("... and the first frame has put the six group colours after them, in both CLUTs", gclut() == GROUPS and gclut(BG) == GROUPS and u32(FG + 160) == 0, list(map(hex, gclut())))
@@ -131,6 +131,10 @@ e.w32(0x52001000, 1)
 present()
 check("DMA2D busy: hands off, the frame still goes out", u32(FG + 4) == 0xDEAD and len(presented) == 1)
 e.w32(0x52001000, 0)
+e.w32(B2_STATE, 5)
+present()
+check("the card loader is writing flash bank 2: hands off, the frame still goes out", u32(FG + 4) == 0xDEAD and len(presented) == 1)
+e.w32(B2_STATE, 1)
 present()
 check("... and the next frame does it", u32(FG + 4 * 6) == cmap(stock[6]))
 settings()
