@@ -11,10 +11,15 @@
  *   Saturation  100 % = as drawn, 0 % = black and white
  *   Tint        pulls the greys (most of the interface) towards one colour; coloured things keep part of their own
  *   Tint Hue    which colour: 0 red, 33 green, 67 blue
- * The defaults give the stock colours bit for bit. Registered and defaulted by comp.c, saved in settings.tml like the other Tools settings.
+ * The defaults give the stock colours bit for bit. Saved in settings.tml like the other Tools settings.
  *
- * The machines' pages put their own themes in the CLUT (looper_page.c clut_write): they pass their colours through color_map() and say here
- * which theme shows, and color_present() leaves the CLUT alone until a stock screen is back.
+ * AN ADD-ON, NOT PART OF THE CAVE. This is linked by itself (src/color.ld) and appended behind the finished cave, whose bytes it does not change. So the
+ * payload of flash bank 2 (BBEXTRA.BIN) is the same file with and without the colours, and a unit that already holds it has nothing to load. (Builds
+ * v0.5 .. v0.5.2 had this in the cave: every address moved, bank 2 had to be rewritten, and on the unit that load kept restarting.)
+ * Nothing in bank 2 may refer to anything here. Until bank 2 is paired this keeps out of the way: stock colours, stock presenter.
+ *
+ * The machines' pages put their own themes in the CLUT (looper_page.c clut_write) and keep the theme's number in their state; when that changes, or the
+ * settings do, color_present() writes the whole CLUT again, with the theme's colours mapped like the rest.
  *
  * OpenSynth's Pos page: the rows of its 24 controls get a background a group of four (color_row). Stock has no spare colours, but the CLUT has 256 places
  * and stock uses the first 34, so the group colours follow them (GROUP_IX..). They go through map() like the rest and so follow the Colour tab.
@@ -37,6 +42,17 @@
 #define PAL_STOCK     ((const uint32_t *)0x080f1d80u)
 #define PAL_N         34
 #define GROUP_IX      PAL_N                          /* the first palette index stock does not use */
+/* The machine pages' themes: looper_page.c's own tables {u8 index, u32 colour}, in bank 2 (read only while a page of theirs shows, so it is paired), and P->_r6[1] */
+struct tint {
+    uint32_t ix;
+    uint32_t argb;
+};
+extern const struct tint tint_looper[], tint_samplr[], lu_theme[], tint_mcl[];                    /* build.sh takes these and the sizes from out/cave.elf */
+extern const char tint_looper_size[], tint_samplr_size[], lu_theme_size[], tint_mcl_size[];
+#define PAGE_THEME    (*(const volatile uint8_t *)0x38800f8au)                                    /* 0 stock, 1 Looper, 2 SAMPLR, 3 DRONE-8, 4 MCL */
+#define fw_register_num ((void (*)(void *, int, int, const char *, int, int, const char *))FN(0x0808c12c))
+#define fw_store_add    ((void (*)(void *, int, int))FN(0x08093ef6))
+#define TYPE_PCT      8
 #define fw_fill_clip ((void (*)(const void *, const void *, unsigned, void *))FN(0x0808ea56))
 
 /* Dark enough for the white text, and none like the pink of the selected row or the cyan of the tab. */
@@ -113,9 +129,18 @@ static uint32_t map(uint32_t argb, uint32_t key)
     return out;
 }
 
-uint32_t color_map(uint32_t argb)
+/* The stock colour of palette entry i, or the one machine theme `theme` gives it. */
+static uint32_t base_color(unsigned i, unsigned theme)
 {
-    return map(argb, settings());
+    if (i >= PAL_N)
+        return group_col[i - PAL_N];
+    const struct tint *t = theme == 1 ? tint_looper : theme == 2 ? tint_samplr : theme == 3 ? lu_theme : tint_mcl;
+    unsigned n = (theme == 1 ? (unsigned)tint_looper_size : theme == 2 ? (unsigned)tint_samplr_size : theme == 3 ? (unsigned)lu_theme_size :
+                  theme == 4 ? (unsigned)tint_mcl_size : 0u) / sizeof *t;
+    for (; n; n--, t++)
+        if ((t->ix & 0xffu) == i)
+            return t->argb;
+    return PAL_STOCK[i];
 }
 
 /* Replaces stock's CLUT load at boot (bl @0x08041a44): the CLUT holds the stock colours now, but not the groups', so the first frame writes it whatever the
@@ -125,29 +150,33 @@ void color_boot(void *display)
     fw_clut_init(display);
     COLOR_ST->key = COLOR_NONE;
     COLOR_ST->theme = 0;
+    COLOR_ST->tick = 0;
 }
 
 /* Replaces the presenter's two calls (bl @0x0808b338 the screen, @0x0808b380 the layer over it): a finished frame is about to go to the display.
  * The drawing waits for its own DMA2D transfers, so the DMA2D is idle here; if it is not, the next frame does it. */
 void color_present(void *fb, int layer)
 {
-    if (B2_STATE & B2_BUSY) {                                /* the card loader is writing flash bank 2: nothing but stock here until it is done */
-        fw_present(fb, layer);
-        return;
-    }
-    uint32_t key = settings();
-    if (key != COLOR_ST->key && !COLOR_ST->theme) {
-        uint32_t v[PAL_N + OS1_GROUPS];
-        for (int i = 0; i < PAL_N + OS1_GROUPS; i++)
-            v[i] = map(i < PAL_N ? PAL_STOCK[i] : group_col[i - PAL_N], key);
-        uint32_t pm = crash_irq_off();
-        int idle = !(DMA2D_CR & 1u) && !((DMA2D_FGPFCCR | DMA2D_BGPFCCR) & 0x20u);
-        if (idle)
-            for (int i = 0; i < PAL_N + OS1_GROUPS; i++)
-                DMA2D_FGCLUT[i] = DMA2D_BGCLUT[i] = v[i];
-        crash_irq_on(pm);
-        if (idle)
-            COLOR_ST->key = key;
+    if (B2_VERDICT == B2_PAIRED) {
+        uint32_t key = settings(), theme = PAGE_THEME;
+        if (theme > 4)
+            theme = 0;                                       /* (backup SRAM before the pages have set it up) */
+        /* (every 16th frame anyway: a page opened and left again within one frame has put unmapped colours back without the theme's number changing here) */
+        if (key != COLOR_ST->key || theme != COLOR_ST->theme || !(++COLOR_ST->tick & 15u)) {
+            uint32_t v[PAL_N + OS1_GROUPS];
+            for (unsigned i = 0; i < PAL_N + OS1_GROUPS; i++)
+                v[i] = map(base_color(i, theme), key);
+            uint32_t pm = crash_irq_off();
+            int idle = !(DMA2D_CR & 1u) && !((DMA2D_FGPFCCR | DMA2D_BGPFCCR) & 0x20u);
+            if (idle)
+                for (int i = 0; i < PAL_N + OS1_GROUPS; i++)
+                    DMA2D_FGCLUT[i] = DMA2D_BGCLUT[i] = v[i];
+            crash_irq_on(pm);
+            if (idle) {
+                COLOR_ST->key = key;
+                COLOR_ST->theme = theme;
+            }
+        }
     }
     fw_present(fb, layer);
 }
@@ -157,7 +186,29 @@ void color_present(void *fb, int layer)
 void color_row(const uint8_t *rect, const void *clip, unsigned color, void *fb)
 {
     unsigned k = *(const uint16_t *)(rect + 0x320) - OS1_ID0;
-    if (k < 4 * OS1_GROUPS)
+    if (k < 4 * OS1_GROUPS && COLOR_ST->key != COLOR_NONE)   /* (the group colours are in the CLUT) */
         color = GROUP_IX + k / 4;
     fw_fill_clip(rect, clip, color, fb);
 }
+
+/* The four settings, after comp.c's own (which these call: bl @0x0808d350 and @0x08094886). */
+void comp_register(void *table, int param, int type, const char *label, int min, int max, const char *xml);
+void comp_defaults(void *store, int param, int value);
+
+void color_register(void *table, int param, int type, const char *label, int min, int max, const char *xml)
+{
+    comp_register(table, param, type, label, min, max, xml);
+    fw_register_num(table, T_UIHUE, TYPE_PCT, "Hue:", 0, 1000, "uihue");
+    fw_register_num(table, T_UISAT, TYPE_PCT, "Saturation:", 0, 1000, "uisat");
+    fw_register_num(table, T_UITINT, TYPE_PCT, "Tint:", 0, 1000, "uitint");
+    fw_register_num(table, T_UITINTHUE, TYPE_PCT, "Tint Hue:", 0, 1000, "uitinthue");
+}
+
+void color_defaults(void *store, int param, int value)
+{
+    comp_defaults(store, param, value);
+    for (int i = T_UIHUE; i <= T_UITINTHUE; i++)
+        fw_store_add(store, i, i == T_UISAT ? 1000 : 0);
+}
+
+const char color_tab[] = "Col";                              /* the Tools tab's name (patches/color.py) */

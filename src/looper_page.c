@@ -38,7 +38,6 @@
  *
  * State lives in the backup SRAM after the engine's (0x38800f00, 256 bytes). looper_boot calls page_boot().
  */
-#include "color.h"
 #include "crash.h"
 #include <stdint.h>
 
@@ -1947,7 +1946,6 @@ static void clut_write(int theme)
         for (int i = 0; i < n; i++)
             if (((const uint8_t *)(t + 2 * i))[0] == clut_idx[k])
                 v[k] = t[2 * i + 1];
-        v[k] = color_map(v[k]);                              /* the Tools colour settings (src/color.c) */
     }
     uint32_t pm = crash_irq_off();
     int idle = !(DMA2D_CR & 1u) && !(DMA2D_FGPFCCR & 0x20u) && !(DMA2D_BGPFCCR & 0x20u);
@@ -1957,10 +1955,8 @@ static void clut_write(int theme)
             DMA2D_BGCLUT[clut_idx[k]] = v[k];
         }
     crash_irq_on(pm);
-    if (idle) {
+    if (idle)
         P->_r6[1] = (uint8_t)theme;
-        COLOR_ST->theme = (uint32_t)theme;                   /* color.c keeps off the CLUT while a page's colours are in it */
-    }
 }
 
 void looper_page_clut_stock(void)

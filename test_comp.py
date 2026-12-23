@@ -235,7 +235,7 @@ check(f"Limit, Comp Thresh at -24 dB on a hot signal: still never over the ceili
 added = []
 e.stub(0x08093EF6, lambda: added.append((e.arg(1), e.arg(2))))
 e.call("comp_defaults", 0x24072000, 0xB4, 1)
-check("settings defaults: Compressor 1 (Stock) as before, then Comp Thresh 0, then the Tools settings (clock off, level 100 %, mono off, outs 1, filters 12 dB, mono out off, pad sound stock, screen rec off, interface colours as they are)", added == [(0xB4, 1), (0x1D0, 0), (0x1A0, 0), (0x1A1, 1000), (0x1A2, 0), (0x1A3, 0), (0x1A4, 0), (0x1A5, 0), (0x1A6, 0), (0x1A7, 0), (0x1A8, 0), (0x1A9, 0), (0x1AA, 1000), (0x1AB, 0), (0x1AC, 0)], added)
+check("settings defaults: Compressor 1 (Stock) as before, then Comp Thresh 0, then the Tools settings (clock off, level 100 %, mono off, outs 1, filters 12 dB, mono out off, pad sound stock, screen rec off)", added == [(0xB4, 1), (0x1D0, 0), (0x1A0, 0), (0x1A1, 1000), (0x1A2, 0), (0x1A3, 0), (0x1A4, 0), (0x1A5, 0), (0x1A6, 0), (0x1A7, 0), (0x1A8, 0)], added)
 page = [e.r16(0x080EED18 + 2 * k) for k in range(12)]
 check("Tools Main page: Headphone, Compressor, Comp Thresh, Pad Sound, Out 1-3, Brightness, Metronome, Metro Out, Metro Gain, SD Mode", page == [0xBA, 0xB4, 0x1D0, 0x1A7, 0xBB, 0xBC, 0xBD, 0x7F, 0xCD, 0xF6, 0xF7, 0x19B], [hex(v) for v in page])
 check("pad Overdrive label reads 'Saturation:' (xml name unchanged)", e.cstr(e.r32(0x0808D878)) == "Saturation:" and e.cstr(0x080CC620) == "overdrive", e.cstr(e.r32(0x0808D878)))

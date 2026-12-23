@@ -429,22 +429,6 @@ check("page painted: background first, then top bar, columns, footer", f[0][:4] 
 check("the Looper's colours are in the DMA2D's CLUT (what the display shows)",
       e.r32(0x52001400 + 4 * 0x02) & 0xFFFFFFFF == 0xFF0E0F12 and e.r32(0x52001800 + 4 * 0x16) & 0xFFFFFFFF == 0xFFC4C8D0,
       hex(e.r32(0x52001400 + 4 * 0x02) & 0xFFFFFFFF))
-# the Tools colour settings (src/color.c) apply to the page's own colours too: put them in the (empty) settings store, leave the page's theme and draw again
-_store = bytes(e.uc.mem_read(0x24028D18, 16))
-for _name, _set in (("tint_green", (0, 1000, 1000, 332)), ("tint_amber", (0, 1000, 1000, 100)), ("hue_half", (500, 1000, 300, 720)), ("grey", (0, 0, 0, 0)), (None, None)):
-    if _set:
-        e.uc.mem_write(0x2407A000, b"".join(struct.pack("<HHi", 0x1A9 + _i, 0, _v) for _i, _v in enumerate(_set)))
-        e.uc.mem_write(0x24028D18, struct.pack("<IIHHI", 0, 0x2407A000, 0, 4, 0))
-    else:
-        e.uc.mem_write(0x24028D18, _store)
-    e.call("looper_page_clut_stock")
-    draw(0)
-    e.call("color_map", 0xFF0E0F12)
-    _bg = e.uc.reg_read(A.UC_ARM_REG_R0)
-    check(f"the page's colours follow the Tools colour settings ({_name or 'back to the defaults'})", e.r32(0x52001400 + 4 * 0x02) & 0xFFFFFFFF == _bg and (_set is not None or _bg == 0xFF0E0F12), hex(_bg))
-    if _name:
-        snap("main_" + _name)
-f = draw(0)
 check("track 1's record box (empty = dark grey outline) sits under the top row: x 7, y = 224 - 19 - 1 = 204",
       any(x[:4] == (7, 204, 71, 1) and x[4] == 0x10 for x in f), title0[:3])
 check("four columns of 78 px pitch across the whole width (record boxes at x 7, 85, 163, 241)",

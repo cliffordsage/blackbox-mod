@@ -40,7 +40,6 @@
 #include "euc.h"
 #include "screenrec.h"
 #include "os1v.h"
-#include "color.h"
 
 #pragma GCC optimize("O2", "no-tree-loop-distribute-patterns")
 
@@ -229,7 +228,6 @@ static const struct octl octls[] = {
     {O_PCT, P_LFO1_DEPTH, PCT(0), "LFO Depth:", "os1ldep", 0, 0},
 };
 #define NOCTL ((int)(sizeof octls / sizeof octls[0]))
-_Static_assert(P0 == OS1_ID0 && sizeof octls / sizeof octls[0] == 4 * OS1_GROUPS, "color.c colours the rows by these ids");
 _Static_assert(NOCTL == 24 && NOCTL <= 25, "OpenSynth's controls take LIRA's first 24 ids");
 
 /* ---- instances, in SDRAM ---- */

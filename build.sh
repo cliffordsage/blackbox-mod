@@ -17,7 +17,7 @@ arm-none-eabi-g++ $CF -O2 -ffreestanding -nostdlib -fno-exceptions \
   -fno-rtti -fno-threadsafe-statics -fno-use-cxa-atexit -fno-math-errno -std=gnu++17 -Wall -Werror -Wno-unused-function \
   -Wno-class-memaccess -Wno-unused-but-set-variable -Wno-unused-variable -Wno-unused-parameter -ffunction-sections -isystem src/munchi/sys -c -o out/munchi.o src/munchi.cpp
 OBJS="out/munchi.o"
-for f in solo slice duck chord cond filter cpu od comp color seqfix seqmode savexml fx2 looper looper_page samplr t2m t2m_bb t2m_page clkmon lira lira_chord lira_pad os1v screenrec crash b2 b2load euc euc_page; do
+for f in solo slice duck chord cond filter cpu od comp seqfix seqmode savexml fx2 looper looper_page samplr t2m t2m_bb t2m_page clkmon lira lira_chord lira_pad os1v screenrec crash b2 b2load euc euc_page; do
   arm-none-eabi-gcc $CF -Os -ffunction-sections -ffreestanding -nostdlib -fno-builtin -Wall -Wextra -Werror -c -o out/obj/$f.o src/$f.c
   OBJS="$OBJS out/obj/$f.o"
 done
@@ -34,3 +34,10 @@ arm-none-eabi-objcopy -O binary -j .bank2 out/cave.elf out/b2code.bin
 arm-none-eabi-objcopy -O binary -j .bank2b out/cave.elf out/b2code2.bin
 arm-none-eabi-objcopy -O binary -j .itcm2 out/cave.elf out/itcm2.bin
 arm-none-eabi-size -A out/cave.elf | grep -E 'cave|itcm|bank2'
+# The interface colours: linked by themselves behind the cave, which they must not change (src/color.c). The cave's functions and the page themes' tables come by address.
+arm-none-eabi-gcc $CF -Os -ffunction-sections -ffreestanding -nostdlib -fno-builtin -Wall -Wextra -Werror -c -o out/obj/color.o src/color.c
+DEFS=$(arm-none-eabi-nm -S out/cave.elf | awk '
+  $4 ~ /^(tint_looper|tint_samplr|tint_mcl|lu_theme)$/ { printf "--defsym=%s=0x%s --defsym=%s_size=0x%s ", $4, $1, $4, $2 }')
+arm-none-eabi-ld --defsym=COLOR_ORG=$((0x080F1E78 + $(wc -c < out/cave.bin))) $DEFS -R out/cave.elf -T src/color.ld -e 0 -o out/color.elf out/obj/color.o
+arm-none-eabi-objcopy -O binary -j .color out/color.elf out/color.bin
+arm-none-eabi-size -A out/color.elf | grep color

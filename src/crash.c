@@ -208,17 +208,6 @@ void crash_oom(const char *msg, uint32_t size, uint32_t caller)
     crash_reset();
 }
 
-void bkp_enable(void);
-unsigned crash_last(uint32_t *pc)
-{
-    bkp_enable();
-    volatile struct rec *r = REC;
-    if (r->magic != REC_MAGIC || r->state != 1)
-        return 0;
-    *pc = r->kind == 5 ? r->lr : r->pc;
-    return r->kind;
-}
-
 void crash_boot(void)
 {
     volatile struct rec *r = REC;

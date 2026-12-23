@@ -251,7 +251,7 @@ def make_sandbox(cid, image, sets, test):
     for e in os.listdir(ROOT):
         if e not in ("out", ".git"):
             os.symlink(os.path.join(ROOT, e), os.path.join(sb, e))
-    for f in ("cave.bin", "cave.elf", "b2code.bin", "b2code2.bin", "itcm2.bin", "munchi.o", "versions.h"):
+    for f in ("cave.bin", "cave.elf", "b2code.bin", "b2code2.bin", "itcm2.bin", "color.bin", "color.elf", "munchi.o", "versions.h"):
         if os.path.exists(os.path.join(OUT, f)):
             shutil.copy2(os.path.join(OUT, f), os.path.join(sb, "out", f))
     if needs_mcl(sets):
@@ -328,6 +328,13 @@ def wiring_check(image, sets):
                             lo, hi = max(addr, a2), min(addr + len(new), a2 + len(n2))
                             if lo < hi:
                                 exp[lo - addr:hi - addr] = n2[lo - a2:hi - a2]
+                else:                                             # a set that hooks on top of this one's hook (color on comp's): its own check covers the site
+                    for m in have - {s, "cave"}:
+                        if PS.SETS[m].get("mcl") and not blob_ok()[0]:
+                            continue
+                        for a2, o2, n2 in importlib.import_module(m).PATCHES:
+                            if a2 == addr and o2 == new:
+                                exp = bytearray(n2)
                 if image[o:o + len(exp)] != bytes(exp):
                     faults.append(f"{s}: hook at {addr:#x} missing")
             elif old:
